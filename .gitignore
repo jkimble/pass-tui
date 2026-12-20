@@ -41,23 +41,15 @@ go.work.sum
 # Release build output
 /dist/
 
-# AI agent instructions and config
 CLAUDE.md
 CLAUDE.local.md
 .claude/
 AGENTS.md
-GEMINI.md
-.github/copilot-instructions.md
-.cursor/
-.cursorrules
-.windsurf/
-.windsurfrules
-.junie/
-.codex/
-.gemini/
-.aider*
 opencode.json
 .opencode/
+
+*.md
+!README.md
 
 # macOS
 .DS_Store

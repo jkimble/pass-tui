@@ -82,6 +82,8 @@ type Model struct {
 	searchResults []searchHit
 	searchCursor  int
 	searchLoaded  bool
+	searchErr     string   // set if the vault list couldn't be loaded
+	searchFailed  []string // vaults whose items couldn't be loaded
 
 	// Generate
 	genChooseCursor int
@@ -191,10 +193,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 		} else {
-			m.vaults = msg.vaults
+			m.setVaults(msg.vaults)
 			m.errMsg = ""
 		}
-		m.screen = screenVaultList
+		// A background refresh can finish after you've moved on, so only
+		// switch screens if this load was the one being waited on.
+		if m.screen == screenLoading {
+			m.screen = screenVaultList
+		}
 		return m, nil
 
 	case itemsLoadedMsg:
@@ -222,14 +228,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case allItemsLoadedMsg:
+		m.searchLoaded = true
+		m.searchErr = ""
 		if msg.err != nil {
-			m.errMsg = msg.err.Error()
-		} else {
-			m.searchAll = msg.items
-			m.searchVaults = msg.vaults
-			m.searchLoaded = true
-			m.refreshSearch()
+			m.searchErr = msg.err.Error()
+			return m, nil
 		}
+		m.searchAll = msg.all.Items
+		m.searchVaults = msg.all.Vaults
+		m.searchFailed = msg.all.Failed
+		m.setVaults(msg.all.Vaults)
+		m.refreshSearch()
 		return m, nil
 
 	case userInfoLoadedMsg:
@@ -536,6 +545,12 @@ var homeOptions = []struct {
 	setup  func(Model) (Model, tea.Cmd)
 }{
 	{label: "List Vaults", screen: screenLoading, setup: func(m Model) (Model, tea.Cmd) {
+		if len(m.vaults) > 0 {
+			// Show the vaults we already have right away, and refresh them
+			// in the background.
+			m.screen = screenVaultList
+			return m, loadVaultsCmd()
+		}
 		m.screen = screenLoading
 		m.loadingMsg = "Loading vaults..."
 		return m, loadVaultsCmd()
@@ -1017,6 +1032,14 @@ func (m Model) viewSearch() string {
 		b.WriteString("  " + m.spinner.View() + " Loading items...\n")
 		return b.String()
 	}
+	if m.searchErr != "" {
+		b.WriteString(ErrorStyle.Render("✖ Couldn't load your vaults: "+m.searchErr) + "\n")
+		b.WriteString(HelpStyle.Render("esc home"))
+		return b.String()
+	}
+	if len(m.searchFailed) > 0 {
+		b.WriteString(WarnStyle.Render("⚠ Couldn't load, so not searched: "+strings.Join(m.searchFailed, ", ")) + "\n\n")
+	}
 	if len(m.searchResults) == 0 {
 		b.WriteString(DimStyle.Render("  (no matches)") + "\n")
 	} else {
@@ -1042,6 +1065,23 @@ func (m Model) viewSearch() string {
 	}
 	b.WriteString(HelpStyle.Render("type to filter • ↑/↓ • enter open • c copy password • esc home"))
 	return b.String()
+}
+
+// setVaults stores a freshly loaded vault list, keeping the cursor on the
+// same vault if it's still there.
+func (m *Model) setVaults(vaults []pass.Vault) {
+	selected := ""
+	if m.vaultsCursor < len(m.vaults) {
+		selected = m.vaults[m.vaultsCursor].Name
+	}
+	m.vaults = vaults
+	m.vaultsCursor = 0
+	for i, v := range vaults {
+		if v.Name == selected {
+			m.vaultsCursor = i
+			break
+		}
+	}
 }
 
 // openSearchHit shows a search result in its vault: the vault's item list

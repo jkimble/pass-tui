@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -221,20 +223,61 @@ func parseView(out []byte) (Item, error) {
 }
 
 // FetchAllItems lists items from every vault. Returns (vaultName -> items).
-func FetchAllItems() (map[string][]Item, []Vault, error) {
+// maxParallel caps how many pass-cli processes FetchAllItems runs at once,
+// so a large account doesn't flood pass-cli or Proton's servers.
+const maxParallel = 4
+
+// AllItems is every vault's items, as loaded by FetchAllItems.
+type AllItems struct {
+	Vaults []Vault
+	Items  map[string][]Item // keyed by vault name
+	Failed []string          // vaults whose items couldn't be loaded
+}
+
+// FetchAllItems lists the items in every vault. Vaults are loaded in
+// parallel, up to maxParallel at a time. A vault that fails to load is listed
+// in Failed instead of failing the whole search; err is only set if the vault
+// list itself can't be loaded.
+func FetchAllItems() (AllItems, error) {
 	vaults, err := FetchVaults()
 	if err != nil {
-		return nil, nil, err
+		return AllItems{}, err
 	}
-	out := make(map[string][]Item, len(vaults))
+	return fetchItemsFor(vaults), nil
+}
+
+func fetchItemsFor(vaults []Vault) AllItems {
+	type result struct {
+		vault string
+		items []Item
+		err   error
+	}
+	results := make(chan result, len(vaults))
+	slots := make(chan struct{}, maxParallel)
+	var wg sync.WaitGroup
 	for _, v := range vaults {
-		items, err := FetchItems(v.Name)
-		if err != nil {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			slots <- struct{}{}        // wait for a free slot
+			defer func() { <-slots }() // free it when done
+			items, err := FetchItems(name)
+			results <- result{vault: name, items: items, err: err}
+		}(v.Name)
+	}
+	wg.Wait()
+	close(results)
+
+	all := AllItems{Vaults: vaults, Items: make(map[string][]Item, len(vaults))}
+	for r := range results {
+		if r.err != nil {
+			all.Failed = append(all.Failed, r.vault)
 			continue
 		}
-		out[v.Name] = items
+		all.Items[r.vault] = r.items
 	}
-	return out, vaults, nil
+	sort.Strings(all.Failed)
+	return all
 }
 
 func FetchUserInfo() (UserInfo, error) {

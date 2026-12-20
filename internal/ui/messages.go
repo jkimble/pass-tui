@@ -28,9 +28,8 @@ type itemsLoadedMsg struct {
 }
 
 type allItemsLoadedMsg struct {
-	vaults []pass.Vault
-	items  map[string][]pass.Item
-	err    error
+	all pass.AllItems
+	err error
 }
 
 type userInfoLoadedMsg struct {

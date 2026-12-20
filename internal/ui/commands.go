@@ -31,8 +31,8 @@ func loadItemsCmd(v pass.Vault) tea.Cmd {
 
 func loadAllItemsCmd() tea.Cmd {
 	return func() tea.Msg {
-		items, vaults, err := pass.FetchAllItems()
-		return allItemsLoadedMsg{vaults: vaults, items: items, err: err}
+		all, err := pass.FetchAllItems()
+		return allItemsLoadedMsg{all: all, err: err}
 	}
 }
 
