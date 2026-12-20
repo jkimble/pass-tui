@@ -41,8 +41,23 @@ go.work.sum
 # Release build output
 /dist/
 
-# Local Claude Code settings (machine-specific paths)
-.claude/settings.local.json
+# AI agent instructions and config
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+AGENTS.md
+GEMINI.md
+.github/copilot-instructions.md
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.junie/
+.codex/
+.gemini/
+.aider*
+opencode.json
+.opencode/
 
 # macOS
 .DS_Store
