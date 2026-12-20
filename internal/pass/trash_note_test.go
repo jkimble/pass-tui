@@ -62,3 +62,20 @@ func mustNote(t *testing.T) []byte {
 	}
 	return data
 }
+
+func TestCreateFromTemplateAndSSH(t *testing.T) {
+	// The fake prints its arguments and stdin, so both can be checked.
+	fakeBinary(t, `echo "ARGS $@"; cat`)
+	out, err := runWithInput(5*time.Second, []byte(`{"number":"4111"}`), "item", "create", "credit-card")
+	if err != nil || !strings.Contains(string(out), "4111") {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if err := CreateFromTemplate("credit-card", "Fake Vault", map[string]any{"number": "4111"}); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBinary(t, `case "$*" in "item create ssh-key generate --vault-name=V --title=T --key-type=ed25519 --comment=me") exit 0;; *) echo "bad args: $*" >&2; exit 1;; esac`)
+	if err := GenerateSSHKey("V", "T", "ed25519", "me"); err != nil {
+		t.Fatal(err)
+	}
+}

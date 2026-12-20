@@ -3,8 +3,8 @@ package ui
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +43,7 @@ const (
 	screenNewItemChoose
 	screenNoteCreate
 	screenTrash
+	screenItemFormCreate
 )
 
 // Model is the root tea.Model.
@@ -69,6 +70,7 @@ type Model struct {
 	previewErr     string
 	newItemCursor  int
 	noteForm       noteForm
+	itemForm       itemForm
 	trashItems     []pass.Item
 	trashCursor    int
 	trashRestored  bool // reload the item list when leaving the trash
@@ -440,6 +442,8 @@ func (m Model) paste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 		m.form.fields[m.form.cursor], cmd = m.form.fields[m.form.cursor].Update(msg)
 	case m.screen == screenNoteCreate:
 		return m.pasteIntoNote(msg)
+	case m.screen == screenItemFormCreate:
+		return m.pasteIntoItemForm(msg)
 	}
 	return m, cmd
 }
@@ -502,6 +506,8 @@ func (m Model) render() string {
 		body = m.viewNoteForm()
 	case screenTrash:
 		body = m.viewTrash()
+	case screenItemFormCreate:
+		body = m.viewItemForm()
 	default:
 		body = "Unknown screen"
 	}
@@ -583,6 +589,8 @@ func (m Model) breadcrumbs() string {
 		return Crumb("Home", "Vaults", m.currentVault.Name, "New Note")
 	case screenTrash:
 		return Crumb("Home", "Vaults", m.currentVault.Name, "Trash")
+	case screenItemFormCreate:
+		return Crumb("Home", "Vaults", m.currentVault.Name, "New "+m.itemForm.kind.name)
 	}
 	return ""
 }
@@ -654,6 +662,8 @@ func (m Model) routeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.keyNoteForm(msg)
 	case screenTrash:
 		return m.keyTrash(msg)
+	case screenItemFormCreate:
+		return m.keyItemForm(msg)
 	}
 	return m, nil
 }
@@ -1087,11 +1097,7 @@ func (m Model) afterView(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
 		m.screen = screenItemEdit
 		return m, m.form.Focus()
 	case viewCopyPassword:
-		if l == nil || l.Password == "" {
-			m.errMsg = "This item has no password"
-			return m, nil
-		}
-		return m, copySecretCmd("Password", l.Password)
+		return m.copySecretFor(it)
 	case viewCopyUser:
 		v := ""
 		if l != nil {
@@ -1121,7 +1127,11 @@ func (m Model) viewItemDetail() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render(it.Content.Title) + "\n\n")
 	b.WriteString(itemFields(it, m.revealDetail, m.totpRow(), 0))
-	b.WriteString("\n" + HelpStyle.Render("r reveal • c/u copy • o url • t/y TOTP • e edit • d delete • esc back • ? help"))
+	help := "r reveal • c/u copy • o url • t/y TOTP • e edit • d delete • esc back • ? help"
+	if it.Content.Content.Login == nil {
+		help = "r reveal • c copy • d delete • esc back • ? help"
+	}
+	b.WriteString("\n" + HelpStyle.Render(help))
 	return b.String()
 }
 
@@ -1155,21 +1165,61 @@ func itemFields(it pass.Item, reveal bool, totp string, maxW int) string {
 			rows = append(rows, [2]string{"TOTP", totp})
 		}
 	}
+	// Other item types, and custom fields on any item.
+	fields := append(append([]pass.Field{}, it.Content.Content.Fields...), it.Content.ExtraFields...)
+	for _, f := range fields {
+		v := f.Value
+		if f.Secret && !reveal {
+			v = "••••••••"
+		}
+		rows = append(rows, [2]string{f.Label, v})
+	}
 	if it.Content.Note != "" {
 		rows = append(rows, [2]string{"Note", it.Content.Note})
 	}
 
-	const labelW = 10
+	labelW := 10
+	for _, r := range rows {
+		labelW = max(labelW, min(lipgloss.Width(r[0]), 24))
+	}
 	var b strings.Builder
 	for _, r := range rows {
-		value := r[1]
+		label := LabelStyle.Render(fmt.Sprintf("%-*s", labelW, truncate(r[0], labelW)))
+		// Values with several lines, like notes and keys, line up under
+		// the first. The narrow details pane shows only the first line.
+		lines := strings.Split(strings.TrimRight(r[1], "\n"), "\n")
 		if maxW > 0 {
-			value = truncate(value, maxW-labelW-2)
+			first := lines[0]
+			if len(lines) > 1 {
+				first += " …"
+			}
+			lines = []string{truncate(first, maxW-labelW-2)}
 		}
-		label := LabelStyle.Render(fmt.Sprintf("%-*s", labelW, r[0]))
-		b.WriteString(label + "  " + ValueStyle.Render(value) + "\n")
+		for i, line := range lines {
+			if i > 0 {
+				label = strings.Repeat(" ", labelW)
+			}
+			b.WriteString(label + "  " + ValueStyle.Render(line) + "\n")
+		}
 	}
 	return b.String()
+}
+
+// copySecretFor copies an item's main secret: a login's password, or the
+// card number, Wi-Fi password, private key or other secret of other types.
+func (m Model) copySecretFor(it pass.Item) (Model, tea.Cmd) {
+	if l := it.Content.Content.Login; l != nil {
+		if l.Password == "" {
+			m.errMsg = "This item has no password"
+			return m, nil
+		}
+		return m, copySecretCmd("Password", l.Password)
+	}
+	if f, ok := it.Content.Content.PrimarySecret(); ok {
+		return m, copySecretCmd(f.Label, f.Value)
+	}
+	m.errMsg = "This item has nothing secret to copy"
+	return m, nil
 }
 
 func (m Model) keyItemDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -1180,9 +1230,7 @@ func (m Model) keyItemDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.toggleReveal()
 	case "c":
 		if it, ok := m.selectedItem(); ok {
-			if l := it.Content.Content.Login; l != nil && l.Password != "" {
-				return m, copySecretCmd("Password", l.Password)
-			}
+			return m.copySecretFor(it)
 		}
 	case "u":
 		if it, ok := m.selectedItem(); ok {

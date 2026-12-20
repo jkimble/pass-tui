@@ -23,7 +23,7 @@ func (m Model) screenKeys() (title string, keys []keyHelp) {
 			keyHelp{"c", "Copy the password " + clears},
 			keyHelp{"u", "Copy the username or email"},
 			keyHelp{"o", "Open the URL in your browser"},
-			keyHelp{"n", "Create a login or note"},
+			keyHelp{"n", "Create an item"},
 			keyHelp{"e", "Edit the selected login"},
 			keyHelp{"d", "Move the selected item to the trash"},
 			keyHelp{"t", "Show this vault's trash"},
@@ -31,8 +31,8 @@ func (m Model) screenKeys() (title string, keys []keyHelp) {
 		)
 	case screenItemDetail:
 		return "Item details", []keyHelp{
-			{"r", "Show or hide the password (hides after 15s)"},
-			{"c", "Copy the password " + clears},
+			{"r", "Show or hide passwords and other secrets (hides after 15s)"},
+			{"c", "Copy the password, card number or other secret " + clears},
 			{"u", "Copy the username or email"},
 			{"o", "Open the URL in your browser"},
 			{"t", "Refresh the TOTP code"},
@@ -71,7 +71,7 @@ func (m Model) helpAvailable() bool {
 		return false
 	}
 	switch m.screen {
-	case screenSearch, screenItemCreate, screenItemEdit, screenNoteCreate,
+	case screenSearch, screenItemCreate, screenItemEdit, screenNoteCreate, screenItemFormCreate,
 		screenGenerateRandom, screenGeneratePassphrase,
 		screenLoading, screenMousePrompt:
 		return false

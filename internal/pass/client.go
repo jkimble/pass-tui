@@ -43,14 +43,13 @@ func (l LoginContent) URL() string {
 	return l.URLs[0]
 }
 
-type ItemContentInner struct {
-	Login *LoginContent `json:"Login,omitempty"`
-}
+// ItemContentInner is in fields.go.
 
 type ItemContent struct {
-	Title   string           `json:"title"`
-	Note    string           `json:"note"`
-	Content ItemContentInner `json:"content"`
+	Title       string           `json:"title"`
+	Note        string           `json:"note"`
+	Content     ItemContentInner `json:"content"`
+	ExtraFields FieldList        `json:"extra_fields"`
 }
 
 // Item is one entry from `pass-cli item list --output json`. The list output
@@ -473,6 +472,44 @@ func CreateNote(vaultName, title, note string) error {
 		"--vault-name="+vaultName,
 		"--from-template", "-",
 	)
+	return err
+}
+
+// CreateFromTemplate creates an item of the given pass-cli type ("credit-card",
+// "wifi", "identity") from a template shaped like `--get-template` prints.
+// It goes on standard input, so card numbers, PINs and passwords never
+// appear in the process list.
+func CreateFromTemplate(itemType, vaultName string, template map[string]any) error {
+	data, err := json.Marshal(template)
+	if err != nil {
+		return err
+	}
+	_, err = runWithInput(60*time.Second, data,
+		"item", "create", itemType,
+		"--vault-name="+vaultName,
+		"--from-template", "-",
+	)
+	return err
+}
+
+// SSHKeyTypes are the key types `pass-cli item create ssh-key generate`
+// accepts.
+var SSHKeyTypes = []string{"ed25519", "rsa4096", "rsa2048"}
+
+// GenerateSSHKey has pass-cli generate an SSH key and save it as an item.
+// None of the arguments are secret: the key is made by pass-cli itself.
+// Passphrases aren't offered, since pass-cli asks for those interactively.
+func GenerateSSHKey(vaultName, title, keyType, comment string) error {
+	args := []string{
+		"item", "create", "ssh-key", "generate",
+		"--vault-name=" + vaultName,
+		"--title=" + title,
+		"--key-type=" + keyType,
+	}
+	if comment != "" {
+		args = append(args, "--comment="+comment)
+	}
+	_, err := run(60*time.Second, args...)
 	return err
 }
 

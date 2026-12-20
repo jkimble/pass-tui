@@ -12,7 +12,11 @@ import (
 
 // ----- Choosing what to create -----
 
-var newItemOptions = []string{"Login", "Note", "Cancel"}
+var newItemOptions = []string{"Login", "Note", "Credit card", "Wi-Fi network", "Identity", "SSH key", "Cancel"}
+
+// newItemKinds are the kinds made with itemForm, by position in
+// newItemOptions.
+var newItemKinds = map[int]itemKind{2: creditCardKind, 3: wifiKind, 4: identityKind, 5: sshKeyKind}
 
 func (m Model) viewNewItemChoose() string {
 	var b strings.Builder
@@ -57,6 +61,11 @@ func (m Model) startCreate(choice int) (tea.Model, tea.Cmd) {
 		m.noteForm = newNoteForm()
 		m.screen = screenNoteCreate
 		return m, m.noteForm.focus()
+	}
+	if k, ok := newItemKinds[choice]; ok {
+		m.itemForm = newItemForm(k)
+		m.screen = screenItemFormCreate
+		return m, m.itemForm.focus()
 	}
 	m.screen = screenItemList
 	return m, nil

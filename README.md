@@ -1,6 +1,6 @@
 # Pass TUI
 
-A fast, keyboard-driven terminal UI for the [Proton Pass CLI](https://protonpass.github.io/pass-cli/). Browse vaults, search items, get TOTP codes, generate passwords and manage logins and notes.
+A fast, keyboard-driven terminal UI for the [Proton Pass CLI](https://protonpass.github.io/pass-cli/). Browse vaults, search items, get TOTP codes, generate passwords and manage your items.
 
 It runs `pass-cli` for everything and saves nothing itself. Tested against Proton Pass CLI 2.8.2 on macOS. Not affiliated with Proton AG.
 
@@ -26,7 +26,7 @@ Each screen lists its keys at the bottom, and `?` shows them all. Mouse support 
 | `enter`  | Open an item's details                       |
 | `c`, `u` | Copy the password, or the username           |
 | `o`      | Open the item's URL in your browser          |
-| `n`      | Create a login or note                       |
+| `n`      | Create an item                               |
 | `e`      | Edit a login                                 |
 | `d`, `t` | Move an item to the trash, or open the trash |
 | `esc`    | Go back                                      |
@@ -35,7 +35,7 @@ On the details screen, `r` shows or hides the password, and `t` and `y` get and 
 
 Settings has the generated password length, how long copied passwords stay on the clipboard, and the sort order.
 
-Pass TUI creates logins and notes, edits logins, and shows other item types read-only. To change a password, use the Proton Pass app: `pass-cli` only takes new passwords as command-line arguments, which other users on your machine could see.
+Pass TUI creates logins, notes, credit cards, Wi-Fi networks, identities and SSH keys, shows every item type, and edits logins. Custom items can be viewed but not created. To change a password, use the Proton Pass app: `pass-cli` only takes new passwords as command-line arguments, which other users on your machine could see.
 
 ## Development
 
