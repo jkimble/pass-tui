@@ -1,6 +1,8 @@
 package pass
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +11,8 @@ import (
 	"time"
 )
 
-const binary = "pass-cli"
+// binary is the pass-cli executable; a var so tests can point it at a fake.
+var binary = "pass-cli"
 
 type Vault struct {
 	VaultID string `json:"vault_id"`
@@ -81,13 +84,30 @@ type TotpResult struct {
 }
 
 func run(timeout time.Duration, args ...string) ([]byte, error) {
-	cmd := exec.Command(binary, args...)
+	return runWithInput(timeout, nil, args...)
+}
+
+// runWithInput runs pass-cli with args, writing stdin (if non-nil) to the
+// process's standard input. A timeout > 0 kills the process once it elapses.
+func runWithInput(timeout time.Duration, stdin []byte, args ...string) ([]byte, error) {
+	ctx := context.Background()
 	if timeout > 0 {
-		// Use a context for timeout
-		// Keeping it simple: rely on exec.CommandContext via wrapper
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, binary, args...)
+	// If pass-cli leaves child processes holding stdout open after being
+	// killed, don't wait on them forever.
+	cmd.WaitDelay = 2 * time.Second
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	out, err := cmd.Output()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("pass-cli timed out after %s", timeout)
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			msg := strings.TrimSpace(string(ee.Stderr))
