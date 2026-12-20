@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/jkimble/pass-tui/internal/config"
 )
@@ -39,7 +39,7 @@ func (m Model) viewMousePrompt() string {
 	return b.String()
 }
 
-func (m Model) keyMousePrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyMousePrompt(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.promptCursor > 0 {
@@ -74,7 +74,8 @@ func (m Model) answerMousePrompt(on bool) (tea.Model, tea.Cmd) {
 	return next, tea.Batch(cmd, loginCmd)
 }
 
-// setMouse turns mouse support on or off now and saves the choice.
+// setMouse turns mouse support on or off and saves the choice. View picks
+// up the change, so the terminal switches straight away.
 func (m Model) setMouse(on bool) (Model, tea.Cmd) {
 	m.mouseOn = on
 	m.cfg.Mouse = &on
@@ -83,10 +84,7 @@ func (m Model) setMouse(on bool) (Model, tea.Cmd) {
 			m.errMsg = "Couldn't save settings: " + err.Error()
 		}
 	}
-	if on {
-		return m, tea.EnableMouseCellMotion
-	}
-	return m, tea.DisableMouse
+	return m, nil
 }
 
 // ----- Settings -----
@@ -112,7 +110,7 @@ func (m Model) viewSettings() string {
 	return b.String()
 }
 
-func (m Model) keySettings(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keySettings(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.settingsCursor > 0 {
@@ -124,7 +122,7 @@ func (m Model) keySettings(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "esc", "q":
 		m.screen = screenHome
-	case "enter", " ":
+	case "enter", "space":
 		if m.settingsCursor == 0 {
 			next, cmd := m.setMouse(!m.mouseOn)
 			if next.errMsg == "" {

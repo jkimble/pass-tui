@@ -4,8 +4,9 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	zone "github.com/lrstanley/bubblezone"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	zone "github.com/lrstanley/bubblezone/v2"
 
 	"github.com/jkimble/pass-tui/internal/config"
 	"github.com/jkimble/pass-tui/internal/pass"
@@ -28,7 +29,7 @@ func TestFirstRunAsksAboutMouse(t *testing.T) {
 		t.Fatal("the login check shouldn't skip the question")
 	}
 
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // "Yes"
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // "Yes"
 	m = next.(Model)
 	if !m.mouseOn || len(saved) != 1 || saved[0].Mouse == nil || !*saved[0].Mouse {
 		t.Fatalf("mouse on = %v, saved = %v", m.mouseOn, saved)
@@ -51,7 +52,7 @@ func TestSettingsTogglesMouse(t *testing.T) {
 	var saved config.Config
 	m := NewModelWithOptions(WithConfig(config.Config{Mouse: &off}, func(c config.Config) error { saved = c; return nil }))
 	m.screen = screenSettings
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
 	if !m.mouseOn || saved.Mouse == nil || !*saved.Mouse {
 		t.Errorf("mouse on = %v, saved = %v", m.mouseOn, saved.Mouse)
@@ -64,12 +65,12 @@ func TestSettingsTogglesMouse(t *testing.T) {
 func TestHelpOpensAndCloses(t *testing.T) {
 	m := NewModel()
 	m.screen = screenHome
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	next, _ := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = next.(Model)
 	if !m.showHelp {
 		t.Fatal("? should open help")
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(Model)
 	if m.showHelp || m.homeCursor != 0 {
 		t.Errorf("any key should only close help; help = %v, cursor = %d", m.showHelp, m.homeCursor)
@@ -81,7 +82,7 @@ func TestQuestionMarkIsTypedInSearch(t *testing.T) {
 	m.screen = screenSearch
 	m.searchLoaded = true
 	m.searchInput.Focus()
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	next, _ := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = next.(Model)
 	if m.showHelp || m.searchInput.Value() != "?" {
 		t.Errorf("? should be typed into search; help = %v, value = %q", m.showHelp, m.searchInput.Value())
@@ -103,7 +104,7 @@ func waitForZone(t *testing.T, id string) *zone.ZoneInfo {
 }
 
 func clickAt(m Model, z *zone.ZoneInfo) Model {
-	next, _ := m.Update(tea.MouseMsg{X: z.StartX + 1, Y: z.StartY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	next, _ := m.Update(tea.MouseClickMsg{X: z.StartX + 1, Y: z.StartY, Button: tea.MouseLeft})
 	return next.(Model)
 }
 
@@ -128,7 +129,7 @@ func TestClickSelectsThenOpens(t *testing.T) {
 func TestWheelMovesAndMouseOffIgnored(t *testing.T) {
 	m := NewModel()
 	m.screen = screenHome
-	wheel := tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown}
+	wheel := tea.MouseWheelMsg{Button: tea.MouseWheelDown}
 
 	next, _ := m.Update(wheel)
 	if next.(Model).homeCursor != 0 {
@@ -165,5 +166,35 @@ func TestPreviewLoadsAfterSelectionRests(t *testing.T) {
 	m.width = 90
 	if _, c := m.schedulePreview(); c != nil {
 		t.Error("no preview without the side pane")
+	}
+}
+
+func TestPasteGoesIntoFilterOnly(t *testing.T) {
+	m := NewModel()
+	m.screen = screenItemList
+	m.items = fakeItems("social", 3)
+	m.applyItemFilter()
+
+	// Not filtering: a paste of "d" mustn't act as the delete key.
+	next, _ := m.Update(tea.PasteMsg{Content: "d"})
+	if next.(Model).screen != screenItemList {
+		t.Fatal("a paste outside a text box shouldn't do anything")
+	}
+
+	m.filterMode = true
+	m.itemFilter.Focus()
+	next, _ = m.Update(tea.PasteMsg{Content: "Site 01"})
+	m = next.(Model)
+	if m.itemFilter.Value() != "Site 01" || len(m.itemsFiltered) != 1 {
+		t.Errorf("filter = %q, matches = %d", m.itemFilter.Value(), len(m.itemsFiltered))
+	}
+}
+
+func TestLightBackgroundSwitchesTheme(t *testing.T) {
+	defer applyTheme(true)
+	m := NewModel()
+	m.Update(tea.BackgroundColorMsg{Color: lipgloss.Color("#ffffff")})
+	if themeIsDark {
+		t.Error("a white background should switch to the light colours")
 	}
 }

@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/jkimble/pass-tui/internal/pass"
 )
@@ -22,11 +22,11 @@ type genRandomForm struct {
 }
 
 func newGenRandomForm() genRandomForm {
-	ti := textinput.New()
+	ti := newTextInput()
 	ti.Placeholder = "24"
 	ti.SetValue("24")
 	ti.CharLimit = 4
-	ti.Width = 8
+	ti.SetWidth(8)
 	return genRandomForm{
 		length:    ti,
 		numbers:   true,
@@ -80,7 +80,7 @@ func menuRow(label string, selected bool) string {
 	return ItemStyle.Render("  "+label) + "\n"
 }
 
-func (m Model) keyGenerateRandomForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyGenerateRandomForm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	f := &m.genRandom
 	total := 6
 	switch msg.String() {
@@ -101,7 +101,7 @@ func (m Model) keyGenerateRandomForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, f.length.Focus()
 		}
 		return m, nil
-	case " ":
+	case "space":
 		switch f.cursor {
 		case 1:
 			f.numbers = !f.numbers
@@ -168,11 +168,11 @@ type genPassphraseForm struct {
 }
 
 func newGenPassphraseForm() genPassphraseForm {
-	c := textinput.New()
+	c := newTextInput()
 	c.Placeholder = "5"
 	c.SetValue("5")
 	c.CharLimit = 2
-	c.Width = 6
+	c.SetWidth(6)
 
 	// Same defaults as pass-cli: hyphens, capitalised words, with numbers.
 	return genPassphraseForm{count: c, separator: 0, capitalize: true, numbers: true}
@@ -209,7 +209,7 @@ func (f *genPassphraseForm) cycleSeparator(dir int) {
 	f.separator = (f.separator + dir + n) % n
 }
 
-func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyGeneratePassphraseForm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	f := &m.genPassphrase
 	total := 6
 	blur := func() {
@@ -242,7 +242,7 @@ func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			f.cycleSeparator(dir)
 			return m, nil
 		}
-	case " ":
+	case "space":
 		switch f.cursor {
 		case 1:
 			f.cycleSeparator(1)
@@ -281,7 +281,7 @@ func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m.passphraseTextInput(msg)
 }
 
-func (m Model) passphraseTextInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) passphraseTextInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch m.genPassphrase.cursor {
 	case 0:

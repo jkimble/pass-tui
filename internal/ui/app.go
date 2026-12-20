@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
-	zone "github.com/lrstanley/bubblezone"
+	zone "github.com/lrstanley/bubblezone/v2"
 
 	"github.com/jkimble/pass-tui/internal/config"
 	"github.com/jkimble/pass-tui/internal/pass"
@@ -129,11 +129,11 @@ func NewModel() Model {
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(ColorPrimary)
 
-	filter := textinput.New()
+	filter := newTextInput()
 	filter.Placeholder = "filter..."
 	filter.CharLimit = 64
 
-	search := textinput.New()
+	search := newTextInput()
 	search.Placeholder = "type to search across all vaults"
 	search.CharLimit = 128
 
@@ -150,7 +150,8 @@ func NewModel() Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, checkLoginCmd())
+	// Ask the terminal for its background colour, to pick light or dark colours.
+	return tea.Batch(m.spinner.Tick, checkLoginCmd(), tea.RequestBackgroundColor)
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -376,7 +377,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		applyTheme(msg.IsDark())
+		m.restyleInputs()
+		return m, nil
+
+	case tea.PasteMsg:
+		return m.paste(msg)
+
+	case tea.KeyPressMsg:
 		// Global shortcuts.
 		switch msg.String() {
 		case "ctrl+c":
@@ -393,7 +402,37 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) View() string {
+// paste puts pasted text into the text box being typed in. Pastes anywhere
+// else are ignored, so pasted letters can't trigger shortcuts.
+func (m Model) paste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch {
+	case m.screen == screenItemList && m.filterMode:
+		m.itemFilter, cmd = m.itemFilter.Update(msg)
+		m.applyItemFilter()
+	case m.screen == screenSearch:
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		m.refreshSearch()
+	case (m.screen == screenItemCreate || m.screen == screenItemEdit) && m.form.cursor < len(m.form.fields):
+		m.form.fields[m.form.cursor], cmd = m.form.fields[m.form.cursor].Update(msg)
+	}
+	return m, cmd
+}
+
+// View draws the screen. Terminal modes are part of the view in Bubble Tea
+// v2: the alternate screen is always on, and mouse reporting follows the
+// mouse setting.
+func (m Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	if m.mouseOn {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
+	return v
+}
+
+// render draws the screen's content.
+func (m Model) render() string {
 	header := Header("Pass TUI")
 	crumbs := m.breadcrumbs()
 	var body string
@@ -513,7 +552,7 @@ func (m Model) breadcrumbs() string {
 
 // ----- Key routing -----
 
-func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	next, cmd := m.routeKey(msg)
 	// A revealed password is hidden again as soon as you leave its screen.
 	if nm, ok := next.(Model); ok && nm.screen != screenItemDetail {
@@ -523,7 +562,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-func (m Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) routeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Clear inline error on any key.
 	m.errMsg = ""
 
@@ -596,7 +635,7 @@ func (m Model) viewLoginPrompt() string {
 	return b.String()
 }
 
-func (m Model) keyLoginPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyLoginPrompt(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.homeCursor > 0 {
@@ -684,7 +723,7 @@ func (m Model) viewHome() string {
 	return b.String()
 }
 
-func (m Model) keyHome(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyHome(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.homeCursor > 0 {
@@ -722,7 +761,7 @@ func (m Model) viewVaultList() string {
 	return b.String()
 }
 
-func (m Model) keyVaultList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyVaultList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.vaultsCursor > 0 {
@@ -849,7 +888,7 @@ func (m Model) selectedItem() (pass.Item, bool) {
 	return pass.Item{}, false
 }
 
-func (m Model) keyItemList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyItemList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Filter input mode.
 	if m.filterMode {
 		switch msg.String() {
@@ -1030,7 +1069,7 @@ func itemFields(it pass.Item, reveal bool, totp string, maxW int) string {
 	return b.String()
 }
 
-func (m Model) keyItemDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyItemDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q":
 		m.screen = screenItemList
@@ -1089,7 +1128,7 @@ func (m Model) viewItemDeleteConfirm() string {
 	return b.String()
 }
 
-func (m Model) keyItemDeleteConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyItemDeleteConfirm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y":
 		m.screen = screenLoading
@@ -1226,7 +1265,7 @@ func (m Model) selectedItemOnList() (pass.Item, bool) {
 	return m.items[m.itemsFiltered[m.itemsCursor]], true
 }
 
-func (m Model) keySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keySearch(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.screen = screenHome
@@ -1273,7 +1312,7 @@ func (m Model) viewGenerateChoose() string {
 	return b.String()
 }
 
-func (m Model) keyGenerateChoose(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyGenerateChoose(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.genChooseCursor > 0 {
@@ -1320,7 +1359,7 @@ func (m Model) viewGenerateResult() string {
 	return b.String()
 }
 
-func (m Model) keyGenerateResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyGenerateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "c", "y":
 		return m, copySecretCmd("Password", m.genPassword)
@@ -1381,7 +1420,7 @@ func formatValue(v any) string {
 	}
 }
 
-func (m Model) keyUserInfo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyUserInfo(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q", "enter":
 		m.screen = screenHome
@@ -1403,7 +1442,7 @@ func (m Model) viewLogoutConfirm() string {
 	return b.String()
 }
 
-func (m Model) keyLogoutConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) keyLogoutConfirm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
 		if m.logoutCursor > 0 {

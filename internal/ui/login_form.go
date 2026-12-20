@@ -3,8 +3,8 @@ package ui
 import (
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/jkimble/pass-tui/internal/pass"
 )
@@ -39,10 +39,10 @@ func newLoginForm(it pass.Item, isEdit bool) loginForm {
 
 	f := loginForm{}
 	for _, s := range specs {
-		ti := textinput.New()
+		ti := newTextInput()
 		ti.Placeholder = s.label
 		ti.CharLimit = 256
-		ti.Width = 48
+		ti.SetWidth(48)
 		if s.name == "password" {
 			ti.EchoMode = textinput.EchoPassword
 			ti.EchoCharacter = '•'
@@ -140,7 +140,7 @@ func (m Model) viewLoginForm() string {
 	return b.String()
 }
 
-func (m Model) keyLoginForm(msg tea.KeyMsg, isEdit bool) (tea.Model, tea.Cmd) {
+func (m Model) keyLoginForm(msg tea.KeyPressMsg, isEdit bool) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		if isEdit {

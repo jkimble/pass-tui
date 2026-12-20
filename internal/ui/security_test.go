@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // fakeClipboard replaces the system clipboard for a test. Fake data only.
@@ -116,7 +116,7 @@ func TestLeavingDetailsHidesPassword(t *testing.T) {
 	m := NewModel()
 	m.screen = screenItemDetail
 	m.revealDetail = true
-	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if next.(Model).revealDetail {
 		t.Error("password should hide when leaving the details screen")
 	}

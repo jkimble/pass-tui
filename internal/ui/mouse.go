@@ -3,8 +3,8 @@ package ui
 import (
 	"fmt"
 
-	tea "github.com/charmbracelet/bubbletea"
-	zone "github.com/lrstanley/bubblezone"
+	tea "charm.land/bubbletea/v2"
+	zone "github.com/lrstanley/bubblezone/v2"
 )
 
 // bubblezone tags clickable rows as they're drawn, so a click can be matched
@@ -69,18 +69,21 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.showHelp {
-		if msg.Action == tea.MouseActionPress {
+		if _, ok := msg.(tea.MouseClickMsg); ok {
 			m.showHelp = false
 		}
 		return m, nil
 	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		return m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	case tea.MouseButtonWheelDown:
-		return m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	case tea.MouseButtonLeft:
-		if msg.Action != tea.MouseActionPress {
+	switch msg := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			return m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+		case tea.MouseWheelDown:
+			return m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft {
 			return m, nil
 		}
 		cursor, start, end, ok := m.listCursor()
@@ -92,7 +95,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				continue
 			}
 			if *cursor == i {
-				return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				return m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			}
 			*cursor = i
 			return m, nil

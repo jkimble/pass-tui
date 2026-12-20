@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/jkimble/pass-tui/internal/config"
@@ -84,12 +84,8 @@ func runTUI(opts ...ui.Option) error {
 	}
 	opts = append(opts, ui.WithConfig(cfg, config.Save))
 
-	programOpts := []tea.ProgramOption{tea.WithAltScreen()}
-	if cfg.Mouse != nil && *cfg.Mouse {
-		programOpts = append(programOpts, tea.WithMouseCellMotion())
-	}
-	model := ui.NewModelWithOptions(opts...)
-	p := tea.NewProgram(model, programOpts...)
+	// The alternate screen and mouse mode are set by the model's View.
+	p := tea.NewProgram(ui.NewModelWithOptions(opts...))
 	final, err := p.Run()
 	// Don't leave a copied password on the clipboard after quitting early.
 	if m, ok := final.(ui.Model); ok {

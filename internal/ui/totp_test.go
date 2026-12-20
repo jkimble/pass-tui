@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/jkimble/pass-tui/internal/pass"
 )
@@ -220,7 +220,7 @@ func TestTOTPResumesAfterDeletePrompt(t *testing.T) {
 	m.screen = screenItemDeleteConfirm
 	m, _ = m.handleTOTPTick(totpTickMsg{itemID: "fake-1", gen: m.totp.gen}) // loop stops
 
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(Model)
 	if m.screen != screenItemDetail || !m.totp.ticking || cmd == nil {
 		t.Fatalf("loop should restart on return: screen=%v ticking=%v", m.screen, m.totp.ticking)
