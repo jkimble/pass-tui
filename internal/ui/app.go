@@ -70,6 +70,7 @@ type Model struct {
 	revealDetail bool
 	totpCode     string
 	totpAt       time.Time
+	totp         totpState
 
 	// Item create / edit
 	form        loginForm
@@ -319,13 +320,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.afterView(it, msg.then)
 
 	case totpLoadedMsg:
-		if msg.err != nil {
-			m.errMsg = "TOTP: " + msg.err.Error()
-		} else {
-			m.totpCode = msg.code
-			m.totpAt = time.Now()
-		}
-		return m, nil
+		return m.handleTOTPLoaded(msg), nil
+
+	case totpTickMsg:
+		return m.handleTOTPTick(msg)
 
 	case tea.KeyMsg:
 		// Global shortcuts.
@@ -333,7 +331,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c":
 			return m, tea.Quit
 		}
-		return m.handleKey(msg)
+		next, cmd := m.handleKey(msg)
+		if nm, ok := next.(Model); ok {
+			nm, resume := nm.resumeTOTP()
+			return nm, tea.Batch(cmd, resume)
+		}
+		return next, cmd
 	}
 
 	return m, nil
@@ -842,6 +845,7 @@ func (m Model) afterView(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
 		m.screen = screenItemDetail
 		m.revealDetail = false
 		m.totpCode = ""
+		return m.startTOTP(it, true)
 	case viewEdit:
 		if l == nil {
 			m.screen = screenItemList
@@ -908,13 +912,7 @@ func (m Model) viewItemDetail() string {
 			rows = append(rows, [2]string{label, u})
 		}
 		if l.TotpURI != "" {
-			code := m.totpCode
-			if code == "" {
-				code = DimStyle.Render("(press t to fetch)")
-			} else {
-				code = StrongStyle.Render(code) + DimStyle.Render(fmt.Sprintf("  (at %s)", m.totpAt.Format("15:04:05")))
-			}
-			rows = append(rows, [2]string{"TOTP", code})
+			rows = append(rows, [2]string{"TOTP", m.totpRow()})
 		}
 	}
 	if it.Content.Note != "" {
@@ -926,7 +924,7 @@ func (m Model) viewItemDetail() string {
 		label := LabelStyle.Render(fmt.Sprintf("%-*s", labelW, r[0]))
 		b.WriteString(label + "  " + ValueStyle.Render(r[1]) + "\n")
 	}
-	b.WriteString("\n" + HelpStyle.Render("r reveal • c copy password • u copy username • t TOTP • e edit • d delete • esc back"))
+	b.WriteString("\n" + HelpStyle.Render("r reveal • c copy password • u copy username • t refresh TOTP • y copy TOTP • e edit • d delete • esc back"))
 	return b.String()
 }
 
@@ -957,7 +955,7 @@ func (m Model) keyItemDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "t":
 		if it, ok := m.selectedItem(); ok {
 			if l := it.Content.Content.Login; l != nil && l.TotpURI != "" {
-				return m, itemTOTPCmd(it)
+				return m.refreshTOTP(it)
 			}
 		}
 	case "y":
