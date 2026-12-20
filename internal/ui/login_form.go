@@ -6,7 +6,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/jkimble/pass-tui-go/internal/pass"
+	"github.com/jkimble/pass-tui/internal/pass"
 )
 
 type loginForm struct {

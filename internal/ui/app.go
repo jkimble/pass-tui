@@ -11,7 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/jkimble/pass-tui-go/internal/pass"
+	"github.com/jkimble/pass-tui/internal/pass"
 )
 
 type screen int

@@ -6,7 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/atotto/clipboard"
-	"github.com/jkimble/pass-tui-go/internal/pass"
+	"github.com/jkimble/pass-tui/internal/pass"
 )
 
 func checkLoginCmd() tea.Cmd {

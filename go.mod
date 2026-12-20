@@ -1,4 +1,4 @@
-module github.com/jkimble/pass-tui-go
+module github.com/jkimble/pass-tui
 
 go 1.26.3
 

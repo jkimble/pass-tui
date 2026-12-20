@@ -10,7 +10,7 @@ Install the [Proton Pass CLI](https://protonpass.github.io/pass-cli/get-started/
 
 ```bash
 brew install protonpass/tap/pass-cli
-go install github.com/jkimble/pass-tui-go/cmd/pass-tui@latest
+go install github.com/jkimble/pass-tui/cmd/pass-tui@latest
 ```
 
 ## Use it
@@ -34,7 +34,7 @@ Pass TUI can only create and edit logins, not other item types, and can't restor
 ## Development
 
 ```bash
-git clone https://github.com/jkimble/pass-tui-go.git && cd pass-tui-go
+git clone https://github.com/jkimble/pass-tui.git && cd pass-tui
 go build -o pass-tui ./cmd/pass-tui
 ```
 

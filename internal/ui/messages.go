@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/jkimble/pass-tui-go/internal/pass"
+import "github.com/jkimble/pass-tui/internal/pass"
 
 // Async message types delivered as tea.Cmd results.
 

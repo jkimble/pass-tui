@@ -8,8 +8,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 
-	"github.com/jkimble/pass-tui-go/internal/pass"
-	"github.com/jkimble/pass-tui-go/internal/ui"
+	"github.com/jkimble/pass-tui/internal/pass"
+	"github.com/jkimble/pass-tui/internal/ui"
 )
 
 var rootCmd = &cobra.Command{
