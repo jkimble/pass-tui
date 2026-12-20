@@ -201,11 +201,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 		} else {
+			// Keep the same item selected when reloading the same vault,
+			// for example after an edit.
+			prevID := ""
+			if m.currentVault.Name == msg.vault.Name {
+				if it, ok := m.selectedItemOnList(); ok {
+					prevID = it.ItemID
+				}
+			}
 			m.items = msg.items
 			m.currentVault = msg.vault
 			m.errMsg = ""
 			m.itemsCursor = 0
 			m.applyItemFilter()
+			if prevID != "" {
+				m.selectItem(prevID)
+			}
 		}
 		m.screen = screenItemList
 		return m, nil
@@ -247,6 +258,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.flashMsg = "Item created"
+		m.searchLoaded = false // search reloads next time it opens
 		m.flashStyle = SuccessStyle
 		m.screen = screenLoading
 		m.loadingMsg = "Refreshing items..."
@@ -258,6 +270,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.flashMsg = "Item updated"
+		m.searchLoaded = false // search reloads next time it opens
 		m.flashStyle = SuccessStyle
 		m.screen = screenLoading
 		m.loadingMsg = "Refreshing items..."
@@ -270,6 +283,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.flashMsg = "Item moved to trash"
+		m.searchLoaded = false // search reloads next time it opens
 		m.flashStyle = SuccessStyle
 		m.screen = screenLoading
 		m.loadingMsg = "Refreshing items..."
@@ -695,8 +709,9 @@ func (m Model) viewItemList() string {
 	header := "  " + pad("Title", titleW) + "  " + pad("Type", 12) + "  Last used"
 	b.WriteString(DimStyle.Render(" "+header) + "\n")
 
-	for visIdx, idx := range m.itemsFiltered {
-		it := m.items[idx]
+	start, end := m.visibleWindow(m.itemsCursor, len(m.itemsFiltered), 10)
+	for visIdx := start; visIdx < end; visIdx++ {
+		it := m.items[m.itemsFiltered[visIdx]]
 		row := pad(truncate(it.Content.Title, titleW), titleW) + "  " +
 			pad(truncate(it.Type, 12), 12) + "  " +
 			formatTime(it.LastUseTime)
@@ -1005,18 +1020,7 @@ func (m Model) viewSearch() string {
 	if len(m.searchResults) == 0 {
 		b.WriteString(DimStyle.Render("  (no matches)") + "\n")
 	} else {
-		max := 15
-		if m.height > 20 {
-			max = m.height - 12
-		}
-		start := 0
-		if m.searchCursor >= max {
-			start = m.searchCursor - max + 1
-		}
-		end := start + max
-		if end > len(m.searchResults) {
-			end = len(m.searchResults)
-		}
+		start, end := m.visibleWindow(m.searchCursor, len(m.searchResults), 12)
 		vaultW, titleW := 20, 36
 		if m.width > 100 {
 			titleW = m.width / 2
@@ -1040,6 +1044,52 @@ func (m Model) viewSearch() string {
 	return b.String()
 }
 
+// openSearchHit shows a search result in its vault: the vault's item list
+// (already loaded by search) with the item selected, then the item's details.
+// esc from the details goes back to that list.
+func (m Model) openSearchHit(hit searchHit) (tea.Model, tea.Cmd) {
+	m.searchInput.Blur()
+	m.currentVault = pass.Vault{Name: hit.VaultName}
+	for _, v := range m.searchVaults {
+		if v.Name == hit.VaultName {
+			m.currentVault = v
+			break
+		}
+	}
+	m.items = m.searchAll[hit.VaultName]
+	m.filterMode = false
+	m.itemFilter.Blur()
+	m.itemFilter.SetValue("")
+	m.applyItemFilter()
+	m.selectItem(hit.Item.ItemID)
+	if it, ok := m.selectedItemOnList(); ok {
+		return m.withDetails(it, viewDetail)
+	}
+	m.screen = screenItemList
+	return m, nil
+}
+
+// selectItem moves the item-list cursor to the item with the given ID, if
+// it's among the visible items. It reports whether it was found.
+func (m *Model) selectItem(itemID string) bool {
+	for visIdx, idx := range m.itemsFiltered {
+		if m.items[idx].ItemID == itemID {
+			m.itemsCursor = visIdx
+			return true
+		}
+	}
+	return false
+}
+
+// selectedItemOnList returns the item under the list cursor, whatever screen
+// is showing.
+func (m Model) selectedItemOnList() (pass.Item, bool) {
+	if m.itemsCursor >= len(m.itemsFiltered) {
+		return pass.Item{}, false
+	}
+	return m.items[m.itemsFiltered[m.itemsCursor]], true
+}
+
 func (m Model) keySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
@@ -1058,19 +1108,7 @@ func (m Model) keySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		if m.searchCursor < len(m.searchResults) {
-			hit := m.searchResults[m.searchCursor]
-			// Jump into that vault's item list, with the matching item selected.
-			m.currentVault = pass.Vault{Name: hit.VaultName}
-			m.screen = screenLoading
-			m.loadingMsg = "Loading " + hit.VaultName + "..."
-			// We'll also remember a target title to focus on.
-			targetTitle := hit.Item.Content.Title
-			return m, func() tea.Msg {
-				items, err := pass.FetchItems(hit.VaultName)
-				// Filter to nothing changes; selection happens after itemsLoadedMsg.
-				_ = targetTitle
-				return itemsLoadedMsg{vault: pass.Vault{Name: hit.VaultName}, items: items, err: err}
-			}
+			return m.openSearchHit(m.searchResults[m.searchCursor])
 		}
 		return m, nil
 	case "c":
@@ -1261,6 +1299,28 @@ func (m Model) keyLogoutConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // ----- Helpers -----
+
+// visibleWindow returns the range of rows [start, end) to draw so the cursor
+// row stays on screen. reserved is how many screen lines the rest of the
+// view (header, help text and so on) takes up.
+func (m Model) visibleWindow(cursor, total, reserved int) (int, int) {
+	rows := 15
+	if m.height > 0 {
+		rows = m.height - reserved
+	}
+	if rows < 3 {
+		rows = 3
+	}
+	start := 0
+	if cursor >= rows {
+		start = cursor - rows + 1
+	}
+	end := start + rows
+	if end > total {
+		end = total
+	}
+	return start, end
+}
 
 // formatTime shows a pass-cli timestamp as a short date. Its exact format
 // isn't known yet, so anything that doesn't parse is shown as-is.
