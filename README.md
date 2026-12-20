@@ -6,12 +6,19 @@ It runs `pass-cli` for everything and saves nothing itself. Tested against Proto
 
 ## Install
 
-Install the [Proton Pass CLI](https://protonpass.github.io/pass-cli/get-started/installation/), then Pass TUI (needs Go 1.26+):
+Install the [Proton Pass CLI](https://protonpass.github.io/pass-cli/get-started/installation/) first:
 
 ```bash
 brew install protonpass/tap/pass-cli
+```
+
+Then download Pass TUI for macOS or Linux from [Releases](https://github.com/jkimble/pass-tui/releases), unpack it and put `pass-tui` on your `PATH`. If macOS says it can't check the app for malware, run `xattr -d com.apple.quarantine pass-tui` once. Or, with Go 1.26+:
+
+```bash
 go install github.com/jkimble/pass-tui/cmd/pass-tui@latest
 ```
+
+`pass-tui --version` shows which version you have.
 
 ## Use it
 

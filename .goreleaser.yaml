@@ -1,0 +1,59 @@
+# GoReleaser builds the release binaries and publishes the GitHub Release.
+# It runs from .github/workflows/release.yml when a version tag is pushed.
+# Docs: https://goreleaser.com
+version: 2
+
+project_name: pass-tui
+
+before:
+  hooks:
+    # Don't publish anything if the tests fail.
+    - go test ./...
+
+builds:
+  - main: ./cmd/pass-tui
+    binary: pass-tui
+    env:
+      # No C code: builds a self-contained binary for every platform from
+      # one machine.
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      # Leave the build machine's folder paths out of the binary.
+      - -trimpath
+    ldflags:
+      # -s -w drop debug symbols, making the binary smaller. -X stamps the
+      # version from the git tag into main.version (see cmd/pass-tui/version.go).
+      - -s -w -X main.version={{.Version}}
+    # Use the commit's time for file times, so the same tag always builds
+    # the same files.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    # For example pass-tui_1.0.0_darwin_arm64.tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  # A list of SHA-256 sums, so people can check their download wasn't
+  # tampered with.
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge"
+
+release:
+  # Creates the release straight away. Set to true to review it on GitHub
+  # before publishing.
+  draft: false
