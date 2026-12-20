@@ -692,20 +692,18 @@ func (m Model) viewItemList() string {
 		titleW = m.width / 2
 	}
 
-	header := fmt.Sprintf("  %-*s  %-12s  %s", titleW, "Title", "Type", "Last used")
-	b.WriteString(DimStyle.Render(header) + "\n")
+	header := "  " + pad("Title", titleW) + "  " + pad("Type", 12) + "  Last used"
+	b.WriteString(DimStyle.Render(" "+header) + "\n")
 
 	for visIdx, idx := range m.itemsFiltered {
 		it := m.items[idx]
-		row := fmt.Sprintf("  %-*s  %-12s  %s",
-			titleW, truncate(it.Content.Title, titleW),
-			truncate(it.Type, 12),
-			formatTime(it.LastUseTime),
-		)
+		row := pad(truncate(it.Content.Title, titleW), titleW) + "  " +
+			pad(truncate(it.Type, 12), 12) + "  " +
+			formatTime(it.LastUseTime)
 		if visIdx == m.itemsCursor {
-			b.WriteString(SelectedItemStyle.Render("›"+row[1:]) + "\n")
+			b.WriteString(SelectedItemStyle.Render("› "+row) + "\n")
 		} else {
-			b.WriteString(ItemStyle.Render(row) + "\n")
+			b.WriteString(ItemStyle.Render("  "+row) + "\n")
 		}
 	}
 
@@ -1019,33 +1017,27 @@ func (m Model) viewSearch() string {
 		if end > len(m.searchResults) {
 			end = len(m.searchResults)
 		}
+		vaultW, titleW := 20, 36
+		if m.width > 100 {
+			titleW = m.width / 2
+		}
+		header := "  " + pad("Vault", vaultW) + "  " + pad("Title", titleW) + "  Type"
+		b.WriteString(DimStyle.Render(" "+header) + "\n")
 		for i := start; i < end; i++ {
 			hit := m.searchResults[i]
-			line := fmt.Sprintf("%-20s  %-30s  %s",
-				truncate(hit.VaultName, 20),
-				truncate(hit.Item.Content.Title, 30),
-				truncate(loginUser(hit.Item), 30),
-			)
+			line := pad(truncate(hit.VaultName, vaultW), vaultW) + "  " +
+				pad(truncate(hit.Item.Content.Title, titleW), titleW) + "  " +
+				truncate(hit.Item.Type, 12)
 			if i == m.searchCursor {
-				b.WriteString(SelectedItemStyle.Render("›"+line[1:]) + "\n")
+				b.WriteString(SelectedItemStyle.Render("› "+line) + "\n")
 			} else {
-				b.WriteString(ItemStyle.Render(line) + "\n")
+				b.WriteString(ItemStyle.Render("  "+line) + "\n")
 			}
 		}
 		b.WriteString(DimStyle.Render(fmt.Sprintf("\n  %d match(es)", len(m.searchResults))) + "\n")
 	}
 	b.WriteString(HelpStyle.Render("type to filter • ↑/↓ • enter open • c copy password • esc home"))
 	return b.String()
-}
-
-func loginUser(it pass.Item) string {
-	if l := it.Content.Content.Login; l != nil {
-		if l.Email != "" {
-			return l.Email
-		}
-		return l.Username
-	}
-	return ""
 }
 
 func (m Model) keySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1284,15 +1276,32 @@ func formatTime(s string) string {
 	return truncate(s, 20)
 }
 
+// truncate shortens s to at most n terminal columns, ending in "…" if cut.
+// It counts display width, so emoji and non-English titles aren't split.
 func truncate(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if len(s) <= n {
+	if lipgloss.Width(s) <= n {
 		return s
 	}
-	if n < 4 {
-		return s[:n]
+	var b strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if w+rw > n-1 {
+			break
+		}
+		b.WriteRune(r)
+		w += rw
 	}
-	return s[:n-1] + "…"
+	return b.String() + "…"
+}
+
+// pad right-pads s with spaces to n terminal columns.
+func pad(s string, n int) string {
+	if w := lipgloss.Width(s); w < n {
+		return s + strings.Repeat(" ", n-w)
+	}
+	return s
 }
