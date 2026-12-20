@@ -1,3 +1,5 @@
+<img src=".github/logo.svg" alt="Pass TUI logo" width="64">
+
 # Pass TUI
 
 A fast, keyboard-driven terminal UI for the [Proton Pass CLI](https://protonpass.github.io/pass-cli/). Browse vaults, search items, get TOTP codes, generate passwords and manage your items.
