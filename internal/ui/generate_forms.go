@@ -147,9 +147,21 @@ func (m Model) keyGenerateRandomForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // ----- Passphrase -----
 
+// passphraseSeparators are the values pass-cli accepts for --separator,
+// with a label showing what each one looks like.
+var passphraseSeparators = []struct{ value, label string }{
+	{"hyphens", "hyphens (word-word)"},
+	{"spaces", "spaces (word word)"},
+	{"periods", "periods (word.word)"},
+	{"commas", "commas (word,word)"},
+	{"underscores", "underscores (word_word)"},
+	{"numbers", "numbers (word4word)"},
+	{"numbers-and-symbols", "numbers and symbols (word4!word)"},
+}
+
 type genPassphraseForm struct {
 	count      textinput.Model
-	separator  textinput.Model
+	separator  int // index into passphraseSeparators
 	capitalize bool
 	numbers    bool
 	cursor     int // 0 count, 1 separator, 2 capitalize, 3 numbers, 4 submit, 5 cancel
@@ -162,12 +174,8 @@ func newGenPassphraseForm() genPassphraseForm {
 	c.CharLimit = 2
 	c.Width = 6
 
-	s := textinput.New()
-	s.Placeholder = "-"
-	s.SetValue("-")
-	s.CharLimit = 3
-	s.Width = 6
-	return genPassphraseForm{count: c, separator: s, capitalize: false, numbers: false}
+	// Same defaults as pass-cli: hyphens, capitalised words, with numbers.
+	return genPassphraseForm{count: c, separator: 0, capitalize: true, numbers: true}
 }
 
 func (f genPassphraseForm) Focus() tea.Cmd { return f.count.Focus() }
@@ -178,7 +186,7 @@ func (m Model) viewGeneratePassphraseForm() string {
 	f := m.genPassphrase
 	rows := []string{
 		LabelStyle.Render("Words      : ") + f.count.View(),
-		LabelStyle.Render("Separator  : ") + f.separator.View(),
+		LabelStyle.Render("Separator  : ") + ValueStyle.Render("‹ "+passphraseSeparators[f.separator].label+" ›"),
 		boolRow("Capitalize : ", f.capitalize),
 		boolRow("Numbers    : ", f.numbers),
 	}
@@ -192,8 +200,13 @@ func (m Model) viewGeneratePassphraseForm() string {
 	b.WriteString("\n")
 	b.WriteString(menuRow("Generate", f.cursor == 4))
 	b.WriteString(menuRow("Cancel", f.cursor == 5))
-	b.WriteString("\n" + HelpStyle.Render("tab/↓ next • space toggles • enter submits"))
+	b.WriteString("\n" + HelpStyle.Render("tab/↓ next • ←/→ or space changes • enter submits"))
 	return b.String()
+}
+
+func (f *genPassphraseForm) cycleSeparator(dir int) {
+	n := len(passphraseSeparators)
+	f.separator = (f.separator + dir + n) % n
 }
 
 func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -201,14 +214,10 @@ func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	total := 6
 	blur := func() {
 		f.count.Blur()
-		f.separator.Blur()
 	}
 	focusCurrent := func() tea.Cmd {
-		switch f.cursor {
-		case 0:
+		if f.cursor == 0 {
 			return f.count.Focus()
-		case 1:
-			return f.separator.Focus()
 		}
 		return nil
 	}
@@ -224,8 +233,19 @@ func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		blur()
 		f.cursor = (f.cursor - 1 + total) % total
 		return m, focusCurrent()
+	case "left", "right":
+		if f.cursor == 1 {
+			dir := 1
+			if msg.String() == "left" {
+				dir = -1
+			}
+			f.cycleSeparator(dir)
+			return m, nil
+		}
 	case " ":
 		switch f.cursor {
+		case 1:
+			f.cycleSeparator(1)
 		case 2:
 			f.capitalize = !f.capitalize
 		case 3:
@@ -246,10 +266,7 @@ func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.errMsg = "Word count must be at least 2"
 				return m, nil
 			}
-			sep := f.separator.Value()
-			if sep == "" {
-				sep = "-"
-			}
+			sep := passphraseSeparators[f.separator].value
 			m.screen = screenLoading
 			m.loadingMsg = "Generating passphrase..."
 			return m, generatePassphraseCmd(pass.GeneratePassphraseOpts{
@@ -269,8 +286,6 @@ func (m Model) passphraseTextInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.genPassphrase.cursor {
 	case 0:
 		m.genPassphrase.count, cmd = m.genPassphrase.count.Update(msg)
-	case 1:
-		m.genPassphrase.separator, cmd = m.genPassphrase.separator.Update(msg)
 	}
 	return m, cmd
 }

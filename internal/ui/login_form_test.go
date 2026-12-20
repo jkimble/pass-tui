@@ -68,3 +68,24 @@ func TestUpdateRefusesPassword(t *testing.T) {
 		t.Fatal("UpdateLogin should refuse to send a password")
 	}
 }
+
+// pass-cli only accepts these --separator values.
+func TestPassphraseSeparatorsAreValid(t *testing.T) {
+	valid := map[string]bool{
+		"hyphens": true, "spaces": true, "periods": true, "commas": true,
+		"underscores": true, "numbers": true, "numbers-and-symbols": true,
+	}
+	for _, s := range passphraseSeparators {
+		if !valid[s.value] {
+			t.Errorf("%q isn't a value pass-cli accepts", s.value)
+		}
+	}
+	f := newGenPassphraseForm()
+	if passphraseSeparators[f.separator].value != "hyphens" {
+		t.Error("default separator should be hyphens, like pass-cli")
+	}
+	f.cycleSeparator(-1)
+	if passphraseSeparators[f.separator].value != "numbers-and-symbols" {
+		t.Error("cycling back from the first should wrap to the last")
+	}
+}
