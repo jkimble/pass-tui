@@ -48,7 +48,8 @@ checksum:
   name_template: "checksums.txt"
 
 changelog:
-  sort: asc
+  # Newest first, as git log lists them, with short commit IDs.
+  abbrev: 7
   filters:
     exclude:
       - "^Merge"
