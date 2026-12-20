@@ -3,16 +3,16 @@ package ui
 import "github.com/charmbracelet/lipgloss"
 
 var (
-	ColorPrimary   = lipgloss.Color("99")  // indigo/purple
-	ColorAccent    = lipgloss.Color("212") // pink
-	ColorMuted     = lipgloss.Color("240")
-	ColorSubtle    = lipgloss.Color("245")
-	ColorText      = lipgloss.Color("252")
-	ColorBright    = lipgloss.Color("231")
-	ColorSuccess   = lipgloss.Color("42")
-	ColorWarn      = lipgloss.Color("214")
-	ColorDanger    = lipgloss.Color("203")
-	ColorInfo      = lipgloss.Color("39")
+	ColorPrimary = lipgloss.Color("99")  // indigo/purple
+	ColorAccent  = lipgloss.Color("212") // pink
+	ColorMuted   = lipgloss.Color("240")
+	ColorSubtle  = lipgloss.Color("245")
+	ColorText    = lipgloss.Color("252")
+	ColorBright  = lipgloss.Color("231")
+	ColorSuccess = lipgloss.Color("42")
+	ColorWarn    = lipgloss.Color("214")
+	ColorDanger  = lipgloss.Color("203")
+	ColorInfo    = lipgloss.Color("39")
 
 	HeaderStyle = lipgloss.NewStyle().
 			Bold(true).
@@ -39,8 +39,8 @@ var (
 			Foreground(ColorAccent).
 			MarginTop(1)
 
-	LabelStyle = lipgloss.NewStyle().Foreground(ColorSubtle)
-	ValueStyle = lipgloss.NewStyle().Foreground(ColorText)
+	LabelStyle  = lipgloss.NewStyle().Foreground(ColorSubtle)
+	ValueStyle  = lipgloss.NewStyle().Foreground(ColorText)
 	StrongStyle = lipgloss.NewStyle().Foreground(ColorBright).Bold(true)
 
 	SelectedItemStyle = lipgloss.NewStyle().

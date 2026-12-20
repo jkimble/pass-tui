@@ -55,9 +55,9 @@ type Model struct {
 	homeCursor int
 
 	// Vault list
-	vaults        []pass.Vault
-	vaultsCursor  int
-	currentVault  pass.Vault
+	vaults       []pass.Vault
+	vaultsCursor int
+	currentVault pass.Vault
 
 	// Item list
 	items         []pass.Item
@@ -73,16 +73,16 @@ type Model struct {
 	totpAt       time.Time
 
 	// Item create / edit
-	form         loginForm
-	editingItem  pass.Item
+	form        loginForm
+	editingItem pass.Item
 
 	// Search (global)
-	searchInput    textinput.Model
-	searchAll      map[string][]pass.Item
-	searchVaults   []pass.Vault
-	searchResults  []searchHit
-	searchCursor   int
-	searchLoaded   bool
+	searchInput   textinput.Model
+	searchAll     map[string][]pass.Item
+	searchVaults  []pass.Vault
+	searchResults []searchHit
+	searchCursor  int
+	searchLoaded  bool
 
 	// Generate
 	genChooseCursor int
@@ -118,14 +118,14 @@ func NewModel() Model {
 	search.CharLimit = 128
 
 	return Model{
-		screen:      screenLoading,
-		loadingMsg:  "Checking Proton Pass session...",
-		spinner:     sp,
-		itemFilter:  filter,
-		searchInput: search,
-		genRandom:   newGenRandomForm(),
+		screen:        screenLoading,
+		loadingMsg:    "Checking Proton Pass session...",
+		spinner:       sp,
+		itemFilter:    filter,
+		searchInput:   search,
+		genRandom:     newGenRandomForm(),
 		genPassphrase: newGenPassphraseForm(),
-		flashStyle:  SuccessStyle,
+		flashStyle:    SuccessStyle,
 	}
 }
 
@@ -497,7 +497,11 @@ func (m Model) keyLoginPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // ----- Home -----
 
-var homeOptions = []struct{ label string; screen screen; setup func(Model) (Model, tea.Cmd) }{
+var homeOptions = []struct {
+	label  string
+	screen screen
+	setup  func(Model) (Model, tea.Cmd)
+}{
 	{label: "List Vaults", screen: screenLoading, setup: func(m Model) (Model, tea.Cmd) {
 		m.screen = screenLoading
 		m.loadingMsg = "Loading vaults..."
