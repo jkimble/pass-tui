@@ -19,17 +19,18 @@ Run `pass-tui`. If you aren't logged in, it offers to log you in. `pass-tui sear
 
 Each screen lists its keys at the bottom. The main ones:
 
-| Key      | What it does                         |
-| -------- | ------------------------------------ |
-| `/`      | Filter a vault's items               |
-| `r`      | Show or hide passwords               |
-| `c`, `u` | Copy the password or username        |
-| `t`, `y` | Get the TOTP code, copy it           |
-| `n`, `e` | Create or edit a login               |
-| `d`      | Move an item to the trash            |
-| `esc`    | Go back                              |
+| Key      | What it does                              |
+| -------- | ----------------------------------------- |
+| `/`      | Filter a vault's items                    |
+| `enter`  | Open an item's details                    |
+| `c`, `u` | Copy the password, or the username        |
+| `n`, `e` | Create or edit a login                    |
+| `d`      | Move an item to the trash                 |
+| `esc`    | Go back                                   |
 
-Pass TUI can only create and edit logins, not other item types, and can't restore items from the trash.
+On the details screen, `r` shows or hides the password, and `t` and `y` get and copy the TOTP code.
+
+Pass TUI can only create and edit logins, not other item types, and can't restore items from the trash. To change a password, use the Proton Pass app: `pass-cli` only takes new passwords as command-line arguments, which other users on your machine could see.
 
 ## Development
 
