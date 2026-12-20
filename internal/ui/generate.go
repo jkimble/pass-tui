@@ -11,6 +11,77 @@ import (
 	"github.com/jkimble/pass-tui/internal/pass"
 )
 
+var generateOptions = []string{"Random Password", "Passphrase", "Back"}
+
+func (m Model) viewGenerateChoose() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Generate Password") + "\n\n")
+	for i, opt := range generateOptions {
+		b.WriteString(m.menuLine(screenGenerateChoose, i, opt, i == m.genChooseCursor))
+	}
+	b.WriteString(HelpStyle.Render("↑/↓ • enter • esc home • ? help"))
+	return b.String()
+}
+
+func (m Model) keyGenerateChoose(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.genChooseCursor > 0 {
+			m.genChooseCursor--
+		}
+	case "down", "j":
+		if m.genChooseCursor < len(generateOptions)-1 {
+			m.genChooseCursor++
+		}
+	case "esc", "q":
+		m.screen = screenHome
+	case "enter":
+		switch generateOptions[m.genChooseCursor] {
+		case "Random Password":
+			m.genRandom = newGenRandomForm(m.cfg.PasswordLen())
+			m.screen = screenGenerateRandom
+			return m, m.genRandom.Focus()
+		case "Passphrase":
+			m.genPassphrase = newGenPassphraseForm()
+			m.screen = screenGeneratePassphrase
+			return m, m.genPassphrase.Focus()
+		case "Back":
+			m.screen = screenHome
+		}
+	}
+	return m, nil
+}
+
+func (m Model) viewGenerateResult() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Generated Password") + "\n\n")
+	b.WriteString(BoxStyle.Render(StrongStyle.Render(m.genPassword)) + "\n")
+	if m.genScore != "" {
+		style := WarnStyle
+		switch {
+		case strings.HasPrefix(m.genScore, "Strong"):
+			style = SuccessStyle
+		case strings.HasPrefix(m.genScore, "Weak"):
+			style = ErrorStyle
+		}
+		b.WriteString("\n" + LabelStyle.Render("Strength: ") + style.Render(m.genScore) + "\n")
+	}
+	b.WriteString("\n" + HelpStyle.Render("c copy • r generate again • esc back • ? help"))
+	return b.String()
+}
+
+func (m Model) keyGenerateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "c", "y":
+		return m, copySecretCmd("Password", m.genPassword)
+	case "r":
+		m.screen = screenGenerateChoose
+	case "esc", "q":
+		m.screen = screenHome
+	}
+	return m, nil
+}
+
 // ----- Random -----
 
 type genRandomForm struct {
