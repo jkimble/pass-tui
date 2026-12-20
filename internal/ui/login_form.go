@@ -13,47 +13,65 @@ type loginForm struct {
 	fields   []textinput.Model
 	cursor   int
 	labels   []string
+	names    []string // pass-cli field name for each field
 	original []string // values the form opened with
-	// "Title", "Username", "Email", "Password", "URL"
 }
 
-func newLoginForm(it pass.Item) loginForm {
-	labels := []string{"Title", "Username", "Email", "Password", "URL"}
-	fields := make([]textinput.Model, len(labels))
-	for i, label := range labels {
+// newLoginForm builds the create form (it is empty) or the edit form.
+// The edit form has no password field: pass-cli can only change a password
+// through a command-line argument, which other users could see in the
+// process list. Creating a login sends the password on stdin instead.
+func newLoginForm(it pass.Item, isEdit bool) loginForm {
+	type spec struct{ label, name, value string }
+	var l pass.LoginContent
+	if it.Content.Content.Login != nil {
+		l = *it.Content.Content.Login
+	}
+	specs := []spec{
+		{"Title", "title", it.Content.Title},
+		{"Username", "username", l.Username},
+		{"Email", "email", l.Email},
+	}
+	if !isEdit {
+		specs = append(specs, spec{"Password", "password", ""})
+	}
+	specs = append(specs, spec{"URL", "url", l.URL()})
+
+	f := loginForm{}
+	for _, s := range specs {
 		ti := textinput.New()
-		ti.Placeholder = label
+		ti.Placeholder = s.label
 		ti.CharLimit = 256
 		ti.Width = 48
-		if label == "Password" {
+		if s.name == "password" {
 			ti.EchoMode = textinput.EchoPassword
 			ti.EchoCharacter = '•'
 		}
-		fields[i] = ti
+		ti.SetValue(s.value)
+		f.fields = append(f.fields, ti)
+		f.labels = append(f.labels, s.label)
+		f.names = append(f.names, s.name)
+		f.original = append(f.original, s.value)
 	}
-	if it.Content.Title != "" {
-		fields[0].SetValue(it.Content.Title)
+	return f
+}
+
+// value returns the current value of the field with the given pass-cli name.
+func (f loginForm) value(name string) string {
+	for i, n := range f.names {
+		if n == name {
+			return f.fields[i].Value()
+		}
 	}
-	if l := it.Content.Content.Login; l != nil {
-		fields[1].SetValue(l.Username)
-		fields[2].SetValue(l.Email)
-		fields[3].SetValue(l.Password)
-		fields[4].SetValue(l.URL())
-	}
-	original := make([]string, len(fields))
-	for i := range fields {
-		original[i] = fields[i].Value()
-	}
-	return loginForm{fields: fields, labels: labels, original: original}
+	return ""
 }
 
 // changed returns the fields whose value differs from what the form opened
 // with, keyed by pass-cli field name. Blank fields are never sent, so a field
 // the form couldn't prefill can't be wiped by saving.
 func (f loginForm) changed() map[string]string {
-	names := []string{"title", "username", "email", "password", "url"}
 	out := map[string]string{}
-	for i, name := range names {
+	for i, name := range f.names {
 		v := f.fields[i].Value()
 		if v != "" && v != f.original[i] {
 			out[name] = v
@@ -116,6 +134,7 @@ func (m Model) viewLoginForm() string {
 	} else {
 		b.WriteString(TitleStyle.Render("Edit login: "+m.editingItem.Content.Title) + "\n\n")
 		b.WriteString(m.form.view("Save changes"))
+		b.WriteString("\n" + DimStyle.Render("To change the password, use the Proton Pass app.") + "\n")
 	}
 	b.WriteString("\n" + HelpStyle.Render("tab/↓ next • shift+tab/↑ prev • enter submit • esc cancel"))
 	return b.String()
@@ -161,7 +180,7 @@ func (m Model) keyLoginForm(msg tea.KeyMsg, isEdit bool) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) submitLoginForm(isEdit bool) (tea.Model, tea.Cmd) {
-	title := strings.TrimSpace(m.form.fields[0].Value())
+	title := strings.TrimSpace(m.form.value("title"))
 	if title == "" {
 		m.errMsg = "Title is required"
 		return m, nil
@@ -179,10 +198,10 @@ func (m Model) submitLoginForm(isEdit bool) (tea.Model, tea.Cmd) {
 	opts := pass.CreateLoginOpts{
 		VaultName: m.currentVault.Name,
 		Title:     title,
-		Username:  m.form.fields[1].Value(),
-		Email:     m.form.fields[2].Value(),
-		Password:  m.form.fields[3].Value(),
-		URL:       m.form.fields[4].Value(),
+		Username:  m.form.value("username"),
+		Email:     m.form.value("email"),
+		Password:  m.form.value("password"),
+		URL:       m.form.value("url"),
 	}
 	m.screen = screenLoading
 	m.loadingMsg = "Creating login..."

@@ -761,7 +761,7 @@ func (m Model) keyItemList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.itemFilter.Focus()
 		return m, textinput.Blink
 	case "n":
-		m.form = newLoginForm(pass.Item{})
+		m.form = newLoginForm(pass.Item{}, false)
 		m.screen = screenItemCreate
 		return m, m.form.Focus()
 	case "e":
@@ -819,7 +819,7 @@ func (m Model) afterView(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.editingItem = it
-		m.form = newLoginForm(it)
+		m.form = newLoginForm(it, true)
 		m.screen = screenItemEdit
 		return m, m.form.Focus()
 	case viewCopyPassword:
@@ -1138,10 +1138,10 @@ func (m Model) viewGenerateResult() string {
 	b.WriteString(BoxStyle.Render(StrongStyle.Render(m.genPassword)) + "\n")
 	if m.genScore != "" {
 		style := WarnStyle
-		if strings.EqualFold(m.genScore, "Strong") || strings.EqualFold(m.genScore, "Vulnerable") == false && strings.EqualFold(m.genScore, "Weak") == false {
+		switch {
+		case strings.HasPrefix(m.genScore, "Strong"):
 			style = SuccessStyle
-		}
-		if strings.EqualFold(m.genScore, "Weak") || strings.EqualFold(m.genScore, "Vulnerable") {
+		case strings.HasPrefix(m.genScore, "Weak"):
 			style = ErrorStyle
 		}
 		b.WriteString("\n" + LabelStyle.Render("Strength: ") + style.Render(m.genScore) + "\n")

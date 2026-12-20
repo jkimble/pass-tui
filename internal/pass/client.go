@@ -74,10 +74,6 @@ type itemList struct {
 
 type UserInfo map[string]any
 
-type ScoreResult struct {
-	Score string `json:"password_score"`
-}
-
 type TotpResult struct {
 	Code      string `json:"code"`
 	ExpiresIn int    `json:"expires_in"`
@@ -304,18 +300,6 @@ func GeneratePassphrase(o GeneratePassphraseOpts) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func Score(password string) (string, error) {
-	out, err := run(20*time.Second, "password", "score", password, "--output", "json")
-	if err != nil {
-		return "", err
-	}
-	var r ScoreResult
-	if err := json.Unmarshal(out, &r); err != nil {
-		return "", err
-	}
-	return r.Score, nil
-}
-
 type CreateLoginOpts struct {
 	VaultName string
 	Title     string
@@ -325,30 +309,64 @@ type CreateLoginOpts struct {
 	URL       string
 }
 
-func CreateLogin(o CreateLoginOpts) error {
-	args := []string{
-		"item", "create", "login",
-		"--vault-name=" + o.VaultName,
-		"--title=" + o.Title,
+// loginTemplate is the JSON `pass-cli item create login --from-template`
+// reads, matching the shape `--get-template` prints.
+type loginTemplate struct {
+	Title       string   `json:"title"`
+	Username    *string  `json:"username"`
+	Email       *string  `json:"email"`
+	Password    *string  `json:"password"`
+	TotpURI     *string  `json:"totp_uri"`
+	URLs        []string `json:"urls"`
+	ExtraFields []any    `json:"extra_fields"`
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
 	}
-	if o.Username != "" {
-		args = append(args, "--username="+o.Username)
-	}
-	if o.Email != "" {
-		args = append(args, "--email="+o.Email)
-	}
-	if o.Password != "" {
-		args = append(args, "--password="+o.Password)
+	return &s
+}
+
+// loginTemplateJSON builds the template for a new login.
+func loginTemplateJSON(o CreateLoginOpts) ([]byte, error) {
+	t := loginTemplate{
+		Title:       o.Title,
+		Username:    optional(o.Username),
+		Email:       optional(o.Email),
+		Password:    optional(o.Password),
+		URLs:        []string{},
+		ExtraFields: []any{},
 	}
 	if o.URL != "" {
-		args = append(args, "--url="+o.URL)
+		t.URLs = []string{o.URL}
 	}
-	_, err := run(60*time.Second, args...)
+	return json.Marshal(t)
+}
+
+// CreateLogin creates a login. The details go to pass-cli as a JSON template
+// on standard input, never as command-line arguments, so the password can't
+// be seen by other users in the process list.
+func CreateLogin(o CreateLoginOpts) error {
+	data, err := loginTemplateJSON(o)
+	if err != nil {
+		return err
+	}
+	_, err = runWithInput(60*time.Second, data,
+		"item", "create", "login",
+		"--vault-name="+o.VaultName,
+		"--from-template", "-",
+	)
 	return err
 }
 
 // UpdateLogin updates a login item's fields. Empty values are skipped.
 func UpdateLogin(shareID, itemID string, fields map[string]string) error {
+	// pass-cli only accepts new values as command-line arguments, which other
+	// users can see in the process list, so never send a password this way.
+	if _, ok := fields["password"]; ok {
+		return errors.New("changing a password isn't supported; use the Proton Pass app")
+	}
 	args := []string{
 		"item", "update",
 		"--share-id=" + shareID,

@@ -49,8 +49,7 @@ func generateRandomCmd(o pass.GenerateRandomOpts) tea.Cmd {
 		if err != nil {
 			return passwordGeneratedMsg{err: err}
 		}
-		score, _ := pass.Score(pw)
-		return passwordGeneratedMsg{password: pw, score: score}
+		return passwordGeneratedMsg{password: pw, score: pass.RandomStrength(pw)}
 	}
 }
 
@@ -60,8 +59,7 @@ func generatePassphraseCmd(o pass.GeneratePassphraseOpts) tea.Cmd {
 		if err != nil {
 			return passwordGeneratedMsg{err: err}
 		}
-		score, _ := pass.Score(pw)
-		return passwordGeneratedMsg{password: pw, score: score}
+		return passwordGeneratedMsg{password: pw, score: pass.PassphraseStrength(o.Count)}
 	}
 }
 
