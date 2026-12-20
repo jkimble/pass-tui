@@ -1,0 +1,70 @@
+package ui
+
+import "github.com/jkimble/pass-tui-go/internal/pass"
+
+// Async message types delivered as tea.Cmd results.
+
+type loginCheckedMsg struct {
+	loggedIn bool
+}
+
+type loginFinishedMsg struct {
+	err error
+}
+
+type logoutFinishedMsg struct {
+	err error
+}
+
+type vaultsLoadedMsg struct {
+	vaults []pass.Vault
+	err    error
+}
+
+type itemsLoadedMsg struct {
+	vault pass.Vault
+	items []pass.Item
+	err   error
+}
+
+type allItemsLoadedMsg struct {
+	vaults []pass.Vault
+	items  map[string][]pass.Item
+	err    error
+}
+
+type userInfoLoadedMsg struct {
+	info pass.UserInfo
+	err  error
+}
+
+type passwordGeneratedMsg struct {
+	password string
+	score    string
+	err      error
+}
+
+type itemCreatedMsg struct {
+	err error
+}
+
+type itemUpdatedMsg struct {
+	err error
+}
+
+type itemDeletedMsg struct {
+	err error
+}
+
+type totpLoadedMsg struct {
+	itemID string
+	code   string
+	err    error
+}
+
+type clipboardCopiedMsg struct {
+	label string
+	err   error
+}
+
+type flashClearMsg struct{}

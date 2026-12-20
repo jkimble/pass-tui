@@ -1,0 +1,1249 @@
+package ui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/jkimble/pass-tui-go/internal/pass"
+)
+
+type screen int
+
+const (
+	screenLoading screen = iota
+	screenLoginPrompt
+	screenHome
+	screenVaultList
+	screenItemList
+	screenItemDetail
+	screenItemCreate
+	screenItemEdit
+	screenItemDeleteConfirm
+	screenSearch
+	screenGenerateChoose
+	screenGenerateRandom
+	screenGeneratePassphrase
+	screenGenerateResult
+	screenUserInfo
+	screenLogoutConfirm
+)
+
+// Model is the root tea.Model.
+type Model struct {
+	width, height int
+
+	screen      screen
+	prevScreen  screen
+	startScreen StartScreen
+	loadingMsg  string
+	spinner     spinner.Model
+	flashMsg    string
+	flashStyle  lipgloss.Style
+	errMsg      string
+
+	// Login
+	loggedIn bool
+
+	// Home
+	homeCursor int
+
+	// Vault list
+	vaults        []pass.Vault
+	vaultsCursor  int
+	currentVault  pass.Vault
+
+	// Item list
+	items         []pass.Item
+	itemsCursor   int
+	revealAll     bool
+	itemFilter    textinput.Model
+	itemsFiltered []int // indices into items
+	filterMode    bool
+
+	// Item detail
+	revealDetail bool
+	totpCode     string
+	totpAt       time.Time
+
+	// Item create / edit
+	form         loginForm
+	editingItem  pass.Item
+
+	// Search (global)
+	searchInput    textinput.Model
+	searchAll      map[string][]pass.Item
+	searchVaults   []pass.Vault
+	searchResults  []searchHit
+	searchCursor   int
+	searchLoaded   bool
+
+	// Generate
+	genChooseCursor int
+	genRandom       genRandomForm
+	genPassphrase   genPassphraseForm
+	genPassword     string
+	genScore        string
+
+	// User info
+	userInfo pass.UserInfo
+
+	// Logout
+	logoutCursor int
+}
+
+type searchHit struct {
+	VaultName string
+	Item      pass.Item
+}
+
+// NewModel constructs the initial root model.
+func NewModel() Model {
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = lipgloss.NewStyle().Foreground(ColorPrimary)
+
+	filter := textinput.New()
+	filter.Placeholder = "filter..."
+	filter.CharLimit = 64
+
+	search := textinput.New()
+	search.Placeholder = "type to search across all vaults"
+	search.CharLimit = 128
+
+	return Model{
+		screen:      screenLoading,
+		loadingMsg:  "Checking Proton Pass session...",
+		spinner:     sp,
+		itemFilter:  filter,
+		searchInput: search,
+		genRandom:   newGenRandomForm(),
+		genPassphrase: newGenPassphraseForm(),
+		flashStyle:  SuccessStyle,
+	}
+}
+
+func (m Model) Init() tea.Cmd {
+	return tea.Batch(m.spinner.Tick, checkLoginCmd())
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		return m, nil
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
+	case flashClearMsg:
+		m.flashMsg = ""
+		return m, nil
+
+	case clipboardCopiedMsg:
+		if msg.err != nil {
+			m.flashStyle = ErrorStyle
+			m.flashMsg = "Copy failed: " + msg.err.Error()
+		} else {
+			m.flashStyle = SuccessStyle
+			m.flashMsg = msg.label + " copied to clipboard"
+		}
+		return m, flashClearCmd(2 * time.Second)
+
+	case loginCheckedMsg:
+		m.loggedIn = msg.loggedIn
+		if !m.loggedIn {
+			m.screen = screenLoginPrompt
+			return m, nil
+		}
+		return m.enterStartScreen()
+
+	case loginFinishedMsg:
+		if msg.err != nil {
+			m.errMsg = "Login failed: " + msg.err.Error()
+			m.screen = screenLoginPrompt
+			return m, nil
+		}
+		m.screen = screenLoading
+		m.loadingMsg = "Verifying session..."
+		return m, checkLoginCmd()
+
+	case logoutFinishedMsg:
+		if msg.err != nil {
+			m.errMsg = "Logout failed: " + msg.err.Error()
+		} else {
+			m.flashMsg = "Logged out"
+			m.flashStyle = SuccessStyle
+			m.loggedIn = false
+		}
+		m.screen = screenLoginPrompt
+		return m, flashClearCmd(2 * time.Second)
+
+	case vaultsLoadedMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+		} else {
+			m.vaults = msg.vaults
+			m.errMsg = ""
+		}
+		m.screen = screenVaultList
+		return m, nil
+
+	case itemsLoadedMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+		} else {
+			m.items = msg.items
+			m.currentVault = msg.vault
+			m.errMsg = ""
+			m.itemsCursor = 0
+			m.applyItemFilter()
+		}
+		m.screen = screenItemList
+		return m, nil
+
+	case allItemsLoadedMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+		} else {
+			m.searchAll = msg.items
+			m.searchVaults = msg.vaults
+			m.searchLoaded = true
+			m.refreshSearch()
+		}
+		return m, nil
+
+	case userInfoLoadedMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+		} else {
+			m.userInfo = msg.info
+		}
+		m.screen = screenUserInfo
+		return m, nil
+
+	case passwordGeneratedMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+			m.screen = screenGenerateChoose
+			return m, nil
+		}
+		m.genPassword = msg.password
+		m.genScore = msg.score
+		m.screen = screenGenerateResult
+		return m, nil
+
+	case itemCreatedMsg:
+		if msg.err != nil {
+			m.errMsg = "Create failed: " + msg.err.Error()
+			return m, nil
+		}
+		m.flashMsg = "Item created"
+		m.flashStyle = SuccessStyle
+		m.screen = screenLoading
+		m.loadingMsg = "Refreshing items..."
+		return m, tea.Batch(flashClearCmd(2*time.Second), loadItemsCmd(m.currentVault))
+
+	case itemUpdatedMsg:
+		if msg.err != nil {
+			m.errMsg = "Update failed: " + msg.err.Error()
+			return m, nil
+		}
+		m.flashMsg = "Item updated"
+		m.flashStyle = SuccessStyle
+		m.screen = screenLoading
+		m.loadingMsg = "Refreshing items..."
+		return m, tea.Batch(flashClearCmd(2*time.Second), loadItemsCmd(m.currentVault))
+
+	case itemDeletedMsg:
+		if msg.err != nil {
+			m.errMsg = "Delete failed: " + msg.err.Error()
+			m.screen = screenItemList
+			return m, nil
+		}
+		m.flashMsg = "Item moved to trash"
+		m.flashStyle = SuccessStyle
+		m.screen = screenLoading
+		m.loadingMsg = "Refreshing items..."
+		return m, tea.Batch(flashClearCmd(2*time.Second), loadItemsCmd(m.currentVault))
+
+	case totpLoadedMsg:
+		if msg.err != nil {
+			m.errMsg = "TOTP: " + msg.err.Error()
+		} else {
+			m.totpCode = msg.code
+			m.totpAt = time.Now()
+		}
+		return m, nil
+
+	case tea.KeyMsg:
+		// Global shortcuts.
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		}
+		return m.handleKey(msg)
+	}
+
+	return m, nil
+}
+
+func (m Model) View() string {
+	header := Header("Pass TUI")
+	crumbs := m.breadcrumbs()
+	var body string
+	switch m.screen {
+	case screenLoading:
+		body = m.viewLoading()
+	case screenLoginPrompt:
+		body = m.viewLoginPrompt()
+	case screenHome:
+		body = m.viewHome()
+	case screenVaultList:
+		body = m.viewVaultList()
+	case screenItemList:
+		body = m.viewItemList()
+	case screenItemDetail:
+		body = m.viewItemDetail()
+	case screenItemCreate, screenItemEdit:
+		body = m.viewLoginForm()
+	case screenItemDeleteConfirm:
+		body = m.viewItemDeleteConfirm()
+	case screenSearch:
+		body = m.viewSearch()
+	case screenGenerateChoose:
+		body = m.viewGenerateChoose()
+	case screenGenerateRandom:
+		body = m.viewGenerateRandomForm()
+	case screenGeneratePassphrase:
+		body = m.viewGeneratePassphraseForm()
+	case screenGenerateResult:
+		body = m.viewGenerateResult()
+	case screenUserInfo:
+		body = m.viewUserInfo()
+	case screenLogoutConfirm:
+		body = m.viewLogoutConfirm()
+	default:
+		body = "Unknown screen"
+	}
+
+	parts := []string{header}
+	if crumbs != "" {
+		parts = append(parts, crumbs)
+	}
+	parts = append(parts, body)
+	if m.errMsg != "" {
+		parts = append(parts, ErrorStyle.Render("✖ "+m.errMsg))
+	}
+	if m.flashMsg != "" {
+		parts = append(parts, m.flashStyle.Render(m.flashMsg))
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, parts...) + "\n"
+}
+
+// enterStartScreen routes to the configured initial screen after a successful login check.
+func (m Model) enterStartScreen() (tea.Model, tea.Cmd) {
+	target := m.startScreen
+	// Only honor the override once, on the very first login check.
+	m.startScreen = StartHome
+	switch target {
+	case StartSearch:
+		m.screen = screenSearch
+		m.searchInput.Focus()
+		return m, loadAllItemsCmd()
+	case StartGenerate:
+		m.screen = screenGenerateChoose
+		return m, nil
+	case StartUserInfo:
+		m.screen = screenLoading
+		m.loadingMsg = "Loading user info..."
+		return m, loadUserInfoCmd()
+	default:
+		m.screen = screenHome
+		return m, nil
+	}
+}
+
+func (m Model) breadcrumbs() string {
+	switch m.screen {
+	case screenHome:
+		return Crumb("Home")
+	case screenVaultList:
+		return Crumb("Home", "Vaults")
+	case screenItemList:
+		return Crumb("Home", "Vaults", m.currentVault.Name)
+	case screenItemDetail:
+		title := "(item)"
+		if it, ok := m.selectedItem(); ok {
+			title = it.Content.Title
+		}
+		return Crumb("Home", "Vaults", m.currentVault.Name, title)
+	case screenItemCreate:
+		return Crumb("Home", "Vaults", m.currentVault.Name, "New Login")
+	case screenItemEdit:
+		return Crumb("Home", "Vaults", m.currentVault.Name, m.editingItem.Content.Title, "Edit")
+	case screenItemDeleteConfirm:
+		return Crumb("Home", "Vaults", m.currentVault.Name, m.editingItem.Content.Title, "Delete?")
+	case screenSearch:
+		return Crumb("Home", "Search")
+	case screenGenerateChoose, screenGenerateRandom, screenGeneratePassphrase, screenGenerateResult:
+		return Crumb("Home", "Generate Password")
+	case screenUserInfo:
+		return Crumb("Home", "User Info")
+	case screenLogoutConfirm:
+		return Crumb("Home", "Logout")
+	}
+	return ""
+}
+
+// ----- Key routing -----
+
+func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Clear inline error on any key.
+	m.errMsg = ""
+
+	switch m.screen {
+	case screenLoginPrompt:
+		return m.keyLoginPrompt(msg)
+	case screenHome:
+		return m.keyHome(msg)
+	case screenVaultList:
+		return m.keyVaultList(msg)
+	case screenItemList:
+		return m.keyItemList(msg)
+	case screenItemDetail:
+		return m.keyItemDetail(msg)
+	case screenItemCreate:
+		return m.keyLoginForm(msg, false)
+	case screenItemEdit:
+		return m.keyLoginForm(msg, true)
+	case screenItemDeleteConfirm:
+		return m.keyItemDeleteConfirm(msg)
+	case screenSearch:
+		return m.keySearch(msg)
+	case screenGenerateChoose:
+		return m.keyGenerateChoose(msg)
+	case screenGenerateRandom:
+		return m.keyGenerateRandomForm(msg)
+	case screenGeneratePassphrase:
+		return m.keyGeneratePassphraseForm(msg)
+	case screenGenerateResult:
+		return m.keyGenerateResult(msg)
+	case screenUserInfo:
+		return m.keyUserInfo(msg)
+	case screenLogoutConfirm:
+		return m.keyLogoutConfirm(msg)
+	}
+	return m, nil
+}
+
+// ----- Loading -----
+
+func (m Model) viewLoading() string {
+	return "\n  " + m.spinner.View() + " " + m.loadingMsg + "\n"
+}
+
+// ----- Login prompt -----
+
+var loginPromptOptions = []string{"Log In", "Exit"}
+
+func (m Model) viewLoginPrompt() string {
+	var b strings.Builder
+	b.WriteString(WarnStyle.Render("⚠ You are not logged in to Proton Pass CLI.") + "\n\n")
+	for i, opt := range loginPromptOptions {
+		if i == m.homeCursor {
+			b.WriteString(SelectedItemStyle.Render("› "+opt) + "\n")
+		} else {
+			b.WriteString(ItemStyle.Render("  "+opt) + "\n")
+		}
+	}
+	b.WriteString(HelpStyle.Render("↑/↓ select • enter confirm • q quit"))
+	return b.String()
+}
+
+func (m Model) keyLoginPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.homeCursor > 0 {
+			m.homeCursor--
+		}
+	case "down", "j":
+		if m.homeCursor < len(loginPromptOptions)-1 {
+			m.homeCursor++
+		}
+	case "q", "esc":
+		return m, tea.Quit
+	case "enter":
+		switch loginPromptOptions[m.homeCursor] {
+		case "Log In":
+			return m, tea.ExecProcess(execLogin(), func(err error) tea.Msg {
+				return loginFinishedMsg{err: err}
+			})
+		case "Exit":
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+// ----- Home -----
+
+var homeOptions = []struct{ label string; screen screen; setup func(Model) (Model, tea.Cmd) }{
+	{label: "List Vaults", screen: screenLoading, setup: func(m Model) (Model, tea.Cmd) {
+		m.screen = screenLoading
+		m.loadingMsg = "Loading vaults..."
+		return m, loadVaultsCmd()
+	}},
+	{label: "Search", screen: screenSearch, setup: func(m Model) (Model, tea.Cmd) {
+		m.screen = screenSearch
+		m.searchInput.Focus()
+		var cmds []tea.Cmd
+		if !m.searchLoaded {
+			m.loadingMsg = "Loading items..."
+			cmds = append(cmds, loadAllItemsCmd())
+		}
+		return m, tea.Batch(cmds...)
+	}},
+	{label: "Generate Password", screen: screenGenerateChoose, setup: func(m Model) (Model, tea.Cmd) {
+		m.screen = screenGenerateChoose
+		m.genChooseCursor = 0
+		return m, nil
+	}},
+	{label: "Show User Info", screen: screenLoading, setup: func(m Model) (Model, tea.Cmd) {
+		m.screen = screenLoading
+		m.loadingMsg = "Loading user info..."
+		return m, loadUserInfoCmd()
+	}},
+	{label: "Log Out", screen: screenLogoutConfirm, setup: func(m Model) (Model, tea.Cmd) {
+		m.screen = screenLogoutConfirm
+		m.logoutCursor = 1
+		return m, nil
+	}},
+	{label: "Exit", screen: screenHome, setup: func(m Model) (Model, tea.Cmd) {
+		return m, tea.Quit
+	}},
+}
+
+func (m Model) viewHome() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("What would you like to do?") + "\n\n")
+	for i, opt := range homeOptions {
+		if i == m.homeCursor {
+			b.WriteString(SelectedItemStyle.Render("› "+opt.label) + "\n")
+		} else {
+			b.WriteString(ItemStyle.Render("  "+opt.label) + "\n")
+		}
+	}
+	b.WriteString(HelpStyle.Render("↑/↓ navigate • enter select • q quit"))
+	return b.String()
+}
+
+func (m Model) keyHome(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.homeCursor > 0 {
+			m.homeCursor--
+		}
+	case "down", "j":
+		if m.homeCursor < len(homeOptions)-1 {
+			m.homeCursor++
+		}
+	case "q":
+		return m, tea.Quit
+	case "enter":
+		opt := homeOptions[m.homeCursor]
+		return opt.setup(m)
+	}
+	return m, nil
+}
+
+// ----- Vault list -----
+
+func (m Model) viewVaultList() string {
+	if len(m.vaults) == 0 {
+		return DimStyle.Render("No vaults found.") + "\n" + HelpStyle.Render("esc back to home")
+	}
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Select a vault") + "\n\n")
+	for i, v := range m.vaults {
+		line := v.Name
+		if v.Count > 0 {
+			line += DimStyle.Render(fmt.Sprintf("  (%d)", v.Count))
+		}
+		if i == m.vaultsCursor {
+			b.WriteString(SelectedItemStyle.Render("› "+line) + "\n")
+		} else {
+			b.WriteString(ItemStyle.Render("  "+line) + "\n")
+		}
+	}
+	b.WriteString(HelpStyle.Render("↑/↓ • enter open • esc home"))
+	return b.String()
+}
+
+func (m Model) keyVaultList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.vaultsCursor > 0 {
+			m.vaultsCursor--
+		}
+	case "down", "j":
+		if m.vaultsCursor < len(m.vaults)-1 {
+			m.vaultsCursor++
+		}
+	case "esc", "q":
+		m.screen = screenHome
+	case "enter":
+		if len(m.vaults) == 0 {
+			return m, nil
+		}
+		v := m.vaults[m.vaultsCursor]
+		m.currentVault = v
+		m.screen = screenLoading
+		m.loadingMsg = "Loading items from " + v.Name + "..."
+		return m, loadItemsCmd(v)
+	}
+	return m, nil
+}
+
+// ----- Item list -----
+
+func (m *Model) applyItemFilter() {
+	q := strings.ToLower(strings.TrimSpace(m.itemFilter.Value()))
+	m.itemsFiltered = m.itemsFiltered[:0]
+	for i, it := range m.items {
+		if q == "" || itemMatches(it, q) {
+			m.itemsFiltered = append(m.itemsFiltered, i)
+		}
+	}
+	if m.itemsCursor >= len(m.itemsFiltered) {
+		m.itemsCursor = 0
+	}
+}
+
+func itemMatches(it pass.Item, q string) bool {
+	t := strings.ToLower(it.Content.Title)
+	if strings.Contains(t, q) {
+		return true
+	}
+	if l := it.Content.Content.Login; l != nil {
+		if strings.Contains(strings.ToLower(l.Username), q) ||
+			strings.Contains(strings.ToLower(l.Email), q) ||
+			strings.Contains(strings.ToLower(l.URL), q) {
+			return true
+		}
+	}
+	if strings.Contains(strings.ToLower(it.Content.Note), q) {
+		return true
+	}
+	return false
+}
+
+func (m Model) viewItemList() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render(m.currentVault.Name) + "\n")
+
+	// Filter line.
+	if m.filterMode || m.itemFilter.Value() != "" {
+		b.WriteString(LabelStyle.Render("filter: ") + m.itemFilter.View() + "\n")
+	}
+
+	if len(m.items) == 0 {
+		b.WriteString("\n" + WarnStyle.Render("⚠ This vault is empty.") + "\n")
+		b.WriteString(HelpStyle.Render("n new login • esc back"))
+		return b.String()
+	}
+
+	// Compute widths.
+	titleW, userW := 28, 28
+	if m.width > 100 {
+		titleW = m.width / 4
+		userW = m.width / 4
+	}
+
+	header := fmt.Sprintf("  %-*s  %-*s  %-12s  %-3s",
+		titleW, "Title", userW, "Username", "Password", "2FA")
+	b.WriteString(DimStyle.Render(header) + "\n")
+
+	for visIdx, idx := range m.itemsFiltered {
+		it := m.items[idx]
+		login := it.Content.Content.Login
+		user := "—"
+		pw := "—"
+		totp := " "
+		if login != nil {
+			if login.Email != "" {
+				user = login.Email
+			} else if login.Username != "" {
+				user = login.Username
+			}
+			if login.Password != "" {
+				if m.revealAll {
+					pw = login.Password
+				} else {
+					pw = "••••••••"
+				}
+			}
+			if login.TotpURI != "" {
+				totp = "✓"
+			}
+		}
+		row := fmt.Sprintf("  %-*s  %-*s  %-12s  %-3s",
+			titleW, truncate(it.Content.Title, titleW),
+			userW, truncate(user, userW),
+			truncate(pw, 12),
+			totp,
+		)
+		if visIdx == m.itemsCursor {
+			b.WriteString(SelectedItemStyle.Render("›"+row[1:]) + "\n")
+		} else {
+			b.WriteString(ItemStyle.Render(row) + "\n")
+		}
+	}
+
+	help := "↑/↓ • enter detail • r reveal • / filter • n new • d delete • e edit • esc back"
+	b.WriteString(HelpStyle.Render(help))
+	return b.String()
+}
+
+func (m Model) selectedItem() (pass.Item, bool) {
+	if m.screen == screenItemDetail || m.screen == screenItemList || m.screen == screenItemDeleteConfirm || m.screen == screenItemEdit {
+		if len(m.itemsFiltered) == 0 || m.itemsCursor >= len(m.itemsFiltered) {
+			return pass.Item{}, false
+		}
+		idx := m.itemsFiltered[m.itemsCursor]
+		if idx >= len(m.items) {
+			return pass.Item{}, false
+		}
+		return m.items[idx], true
+	}
+	return pass.Item{}, false
+}
+
+func (m Model) keyItemList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Filter input mode.
+	if m.filterMode {
+		switch msg.String() {
+		case "esc":
+			m.filterMode = false
+			m.itemFilter.Blur()
+			m.itemFilter.SetValue("")
+			m.applyItemFilter()
+			return m, nil
+		case "enter":
+			m.filterMode = false
+			m.itemFilter.Blur()
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.itemFilter, cmd = m.itemFilter.Update(msg)
+		m.applyItemFilter()
+		return m, cmd
+	}
+
+	switch msg.String() {
+	case "up", "k":
+		if m.itemsCursor > 0 {
+			m.itemsCursor--
+		}
+	case "down", "j":
+		if m.itemsCursor < len(m.itemsFiltered)-1 {
+			m.itemsCursor++
+		}
+	case "r":
+		m.revealAll = !m.revealAll
+	case "/":
+		m.filterMode = true
+		m.itemFilter.Focus()
+		return m, textinput.Blink
+	case "n":
+		m.form = newLoginForm(pass.Item{})
+		m.screen = screenItemCreate
+		return m, m.form.Focus()
+	case "e":
+		if it, ok := m.selectedItem(); ok {
+			m.editingItem = it
+			m.form = newLoginForm(it)
+			m.screen = screenItemEdit
+			return m, m.form.Focus()
+		}
+	case "d":
+		if it, ok := m.selectedItem(); ok {
+			m.editingItem = it
+			m.screen = screenItemDeleteConfirm
+		}
+	case "c":
+		if it, ok := m.selectedItem(); ok {
+			if l := it.Content.Content.Login; l != nil && l.Password != "" {
+				return m, copyToClipboardCmd("Password", l.Password)
+			}
+		}
+	case "u":
+		if it, ok := m.selectedItem(); ok {
+			if l := it.Content.Content.Login; l != nil {
+				v := l.Email
+				if v == "" {
+					v = l.Username
+				}
+				if v != "" {
+					return m, copyToClipboardCmd("Username", v)
+				}
+			}
+		}
+	case "enter":
+		if _, ok := m.selectedItem(); ok {
+			m.screen = screenItemDetail
+			m.revealDetail = false
+			m.totpCode = ""
+		}
+	case "esc", "q":
+		m.screen = screenVaultList
+	}
+	return m, nil
+}
+
+// ----- Item detail -----
+
+func (m Model) viewItemDetail() string {
+	it, ok := m.selectedItem()
+	if !ok {
+		return DimStyle.Render("No item selected.")
+	}
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render(it.Content.Title) + "\n\n")
+	rows := [][2]string{}
+	rows = append(rows, [2]string{"Type", it.Type})
+	if l := it.Content.Content.Login; l != nil {
+		if l.Email != "" {
+			rows = append(rows, [2]string{"Email", l.Email})
+		}
+		if l.Username != "" {
+			rows = append(rows, [2]string{"Username", l.Username})
+		}
+		if l.Password != "" {
+			pw := "••••••••"
+			if m.revealDetail {
+				pw = l.Password
+			}
+			rows = append(rows, [2]string{"Password", pw})
+		}
+		if l.URL != "" {
+			rows = append(rows, [2]string{"URL", l.URL})
+		}
+		if l.TotpURI != "" {
+			code := m.totpCode
+			if code == "" {
+				code = DimStyle.Render("(press t to fetch)")
+			} else {
+				code = StrongStyle.Render(code) + DimStyle.Render(fmt.Sprintf("  (at %s)", m.totpAt.Format("15:04:05")))
+			}
+			rows = append(rows, [2]string{"TOTP", code})
+		}
+	}
+	if it.Content.Note != "" {
+		rows = append(rows, [2]string{"Note", it.Content.Note})
+	}
+
+	labelW := 10
+	for _, r := range rows {
+		label := LabelStyle.Render(fmt.Sprintf("%-*s", labelW, r[0]))
+		b.WriteString(label + "  " + ValueStyle.Render(r[1]) + "\n")
+	}
+	b.WriteString("\n" + HelpStyle.Render("r reveal • c copy password • u copy username • t TOTP • e edit • d delete • esc back"))
+	return b.String()
+}
+
+func (m Model) keyItemDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q":
+		m.screen = screenItemList
+	case "r":
+		m.revealDetail = !m.revealDetail
+	case "c":
+		if it, ok := m.selectedItem(); ok {
+			if l := it.Content.Content.Login; l != nil && l.Password != "" {
+				return m, copyToClipboardCmd("Password", l.Password)
+			}
+		}
+	case "u":
+		if it, ok := m.selectedItem(); ok {
+			if l := it.Content.Content.Login; l != nil {
+				v := l.Email
+				if v == "" {
+					v = l.Username
+				}
+				if v != "" {
+					return m, copyToClipboardCmd("Username", v)
+				}
+			}
+		}
+	case "t":
+		if it, ok := m.selectedItem(); ok {
+			if l := it.Content.Content.Login; l != nil && l.TotpURI != "" {
+				return m, itemTOTPCmd(it)
+			}
+		}
+	case "y":
+		if it, ok := m.selectedItem(); ok && m.totpCode != "" {
+			_ = it
+			return m, copyToClipboardCmd("TOTP code", m.totpCode)
+		}
+	case "e":
+		if it, ok := m.selectedItem(); ok {
+			m.editingItem = it
+			m.form = newLoginForm(it)
+			m.screen = screenItemEdit
+			return m, m.form.Focus()
+		}
+	case "d":
+		if it, ok := m.selectedItem(); ok {
+			m.editingItem = it
+			m.screen = screenItemDeleteConfirm
+		}
+	}
+	return m, nil
+}
+
+// ----- Item delete confirm -----
+
+func (m Model) viewItemDeleteConfirm() string {
+	var b strings.Builder
+	b.WriteString(ErrorStyle.Render("Move this item to trash?") + "\n\n")
+	b.WriteString(LabelStyle.Render("Title: ") + ValueStyle.Render(m.editingItem.Content.Title) + "\n")
+	b.WriteString(LabelStyle.Render("Vault: ") + ValueStyle.Render(m.currentVault.Name) + "\n\n")
+	b.WriteString(HelpStyle.Render("y confirm • n / esc cancel"))
+	return b.String()
+}
+
+func (m Model) keyItemDeleteConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "y":
+		m.screen = screenLoading
+		m.loadingMsg = "Trashing item..."
+		return m, trashItemCmd(m.editingItem, m.currentVault.Name)
+	case "n", "esc", "q":
+		m.screen = screenItemDetail
+	}
+	return m, nil
+}
+
+// ----- Search (global) -----
+
+func (m *Model) refreshSearch() {
+	q := strings.ToLower(strings.TrimSpace(m.searchInput.Value()))
+	m.searchResults = m.searchResults[:0]
+	for vname, items := range m.searchAll {
+		for _, it := range items {
+			if q == "" || itemMatches(it, q) {
+				m.searchResults = append(m.searchResults, searchHit{VaultName: vname, Item: it})
+			}
+		}
+	}
+	sort.Slice(m.searchResults, func(i, j int) bool {
+		if m.searchResults[i].VaultName != m.searchResults[j].VaultName {
+			return m.searchResults[i].VaultName < m.searchResults[j].VaultName
+		}
+		return m.searchResults[i].Item.Content.Title < m.searchResults[j].Item.Content.Title
+	})
+	if m.searchCursor >= len(m.searchResults) {
+		m.searchCursor = 0
+	}
+}
+
+func (m Model) viewSearch() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Search across all vaults") + "\n")
+	b.WriteString(m.searchInput.View() + "\n\n")
+	if !m.searchLoaded {
+		b.WriteString("  " + m.spinner.View() + " Loading items...\n")
+		return b.String()
+	}
+	if len(m.searchResults) == 0 {
+		b.WriteString(DimStyle.Render("  (no matches)") + "\n")
+	} else {
+		max := 15
+		if m.height > 20 {
+			max = m.height - 12
+		}
+		start := 0
+		if m.searchCursor >= max {
+			start = m.searchCursor - max + 1
+		}
+		end := start + max
+		if end > len(m.searchResults) {
+			end = len(m.searchResults)
+		}
+		for i := start; i < end; i++ {
+			hit := m.searchResults[i]
+			line := fmt.Sprintf("%-20s  %-30s  %s",
+				truncate(hit.VaultName, 20),
+				truncate(hit.Item.Content.Title, 30),
+				truncate(loginUser(hit.Item), 30),
+			)
+			if i == m.searchCursor {
+				b.WriteString(SelectedItemStyle.Render("›"+line[1:]) + "\n")
+			} else {
+				b.WriteString(ItemStyle.Render(line) + "\n")
+			}
+		}
+		b.WriteString(DimStyle.Render(fmt.Sprintf("\n  %d match(es)", len(m.searchResults))) + "\n")
+	}
+	b.WriteString(HelpStyle.Render("type to filter • ↑/↓ • enter open • c copy password • esc home"))
+	return b.String()
+}
+
+func loginUser(it pass.Item) string {
+	if l := it.Content.Content.Login; l != nil {
+		if l.Email != "" {
+			return l.Email
+		}
+		return l.Username
+	}
+	return ""
+}
+
+func (m Model) keySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.screen = screenHome
+		m.searchInput.Blur()
+		return m, nil
+	case "up":
+		if m.searchCursor > 0 {
+			m.searchCursor--
+		}
+		return m, nil
+	case "down":
+		if m.searchCursor < len(m.searchResults)-1 {
+			m.searchCursor++
+		}
+		return m, nil
+	case "enter":
+		if m.searchCursor < len(m.searchResults) {
+			hit := m.searchResults[m.searchCursor]
+			// Jump into that vault's item list, with the matching item selected.
+			m.currentVault = pass.Vault{Name: hit.VaultName}
+			m.screen = screenLoading
+			m.loadingMsg = "Loading " + hit.VaultName + "..."
+			// We'll also remember a target title to focus on.
+			targetTitle := hit.Item.Content.Title
+			return m, func() tea.Msg {
+				items, err := pass.FetchItems(hit.VaultName)
+				// Filter to nothing changes; selection happens after itemsLoadedMsg.
+				_ = targetTitle
+				return itemsLoadedMsg{vault: pass.Vault{Name: hit.VaultName}, items: items, err: err}
+			}
+		}
+		return m, nil
+	case "c":
+		if m.searchCursor < len(m.searchResults) {
+			it := m.searchResults[m.searchCursor].Item
+			if l := it.Content.Content.Login; l != nil && l.Password != "" {
+				return m, copyToClipboardCmd("Password", l.Password)
+			}
+		}
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.searchInput, cmd = m.searchInput.Update(msg)
+	m.refreshSearch()
+	return m, cmd
+}
+
+// ----- Generate password (choose) -----
+
+var generateOptions = []string{"Random Password", "Passphrase", "Back"}
+
+func (m Model) viewGenerateChoose() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Generate Password") + "\n\n")
+	for i, opt := range generateOptions {
+		if i == m.genChooseCursor {
+			b.WriteString(SelectedItemStyle.Render("› "+opt) + "\n")
+		} else {
+			b.WriteString(ItemStyle.Render("  "+opt) + "\n")
+		}
+	}
+	b.WriteString(HelpStyle.Render("↑/↓ • enter • esc home"))
+	return b.String()
+}
+
+func (m Model) keyGenerateChoose(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.genChooseCursor > 0 {
+			m.genChooseCursor--
+		}
+	case "down", "j":
+		if m.genChooseCursor < len(generateOptions)-1 {
+			m.genChooseCursor++
+		}
+	case "esc", "q":
+		m.screen = screenHome
+	case "enter":
+		switch generateOptions[m.genChooseCursor] {
+		case "Random Password":
+			m.genRandom = newGenRandomForm()
+			m.screen = screenGenerateRandom
+			return m, m.genRandom.Focus()
+		case "Passphrase":
+			m.genPassphrase = newGenPassphraseForm()
+			m.screen = screenGeneratePassphrase
+			return m, m.genPassphrase.Focus()
+		case "Back":
+			m.screen = screenHome
+		}
+	}
+	return m, nil
+}
+
+func (m Model) viewGenerateResult() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Generated Password") + "\n\n")
+	b.WriteString(BoxStyle.Render(StrongStyle.Render(m.genPassword)) + "\n")
+	if m.genScore != "" {
+		style := WarnStyle
+		if strings.EqualFold(m.genScore, "Strong") || strings.EqualFold(m.genScore, "Vulnerable") == false && strings.EqualFold(m.genScore, "Weak") == false {
+			style = SuccessStyle
+		}
+		if strings.EqualFold(m.genScore, "Weak") || strings.EqualFold(m.genScore, "Vulnerable") {
+			style = ErrorStyle
+		}
+		b.WriteString("\n" + LabelStyle.Render("Strength: ") + style.Render(m.genScore) + "\n")
+	}
+	b.WriteString("\n" + HelpStyle.Render("c copy • r generate again • esc back"))
+	return b.String()
+}
+
+func (m Model) keyGenerateResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "c", "y":
+		return m, copyToClipboardCmd("Password", m.genPassword)
+	case "r":
+		m.screen = screenGenerateChoose
+	case "esc", "q":
+		m.screen = screenHome
+	}
+	return m, nil
+}
+
+// ----- User info -----
+
+func (m Model) viewUserInfo() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Proton Pass User Info") + "\n\n")
+	if len(m.userInfo) == 0 {
+		b.WriteString(DimStyle.Render("(no information)") + "\n")
+	} else {
+		keys := make([]string, 0, len(m.userInfo))
+		for k := range m.userInfo {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		labelW := 4
+		for _, k := range keys {
+			if len(k) > labelW {
+				labelW = len(k)
+			}
+		}
+		for _, k := range keys {
+			v := m.userInfo[k]
+			b.WriteString(LabelStyle.Render(fmt.Sprintf("%-*s", labelW, k)) + "  " + ValueStyle.Render(formatValue(v)) + "\n")
+		}
+	}
+	b.WriteString("\n" + HelpStyle.Render("esc back"))
+	return b.String()
+}
+
+func formatValue(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case float64:
+		if t == float64(int64(t)) {
+			return fmt.Sprintf("%d", int64(t))
+		}
+		return fmt.Sprintf("%v", t)
+	case bool:
+		if t {
+			return "yes"
+		}
+		return "no"
+	case nil:
+		return "—"
+	default:
+		return fmt.Sprintf("%v", t)
+	}
+}
+
+func (m Model) keyUserInfo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q", "enter":
+		m.screen = screenHome
+	}
+	return m, nil
+}
+
+// ----- Logout confirm -----
+
+var logoutOptions = []string{"Yes, log out", "Cancel"}
+
+func (m Model) viewLogoutConfirm() string {
+	var b strings.Builder
+	b.WriteString(WarnStyle.Render("Log out of Proton Pass CLI?") + "\n\n")
+	for i, opt := range logoutOptions {
+		if i == m.logoutCursor {
+			b.WriteString(SelectedItemStyle.Render("› "+opt) + "\n")
+		} else {
+			b.WriteString(ItemStyle.Render("  "+opt) + "\n")
+		}
+	}
+	b.WriteString(HelpStyle.Render("↑/↓ • enter • esc cancel"))
+	return b.String()
+}
+
+func (m Model) keyLogoutConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.logoutCursor > 0 {
+			m.logoutCursor--
+		}
+	case "down", "j":
+		if m.logoutCursor < len(logoutOptions)-1 {
+			m.logoutCursor++
+		}
+	case "esc", "n", "q":
+		m.screen = screenHome
+	case "enter":
+		if logoutOptions[m.logoutCursor] == "Yes, log out" {
+			m.screen = screenLoading
+			m.loadingMsg = "Logging out..."
+			return m, logoutCmd()
+		}
+		m.screen = screenHome
+	}
+	return m, nil
+}
+
+// ----- Helpers -----
+
+func truncate(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	if n < 4 {
+		return s[:n]
+	}
+	return s[:n-1] + "…"
+}

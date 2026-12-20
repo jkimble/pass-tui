@@ -1,0 +1,279 @@
+package ui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/jkimble/pass-tui-go/internal/pass"
+)
+
+// ----- Random -----
+
+type genRandomForm struct {
+	length    textinput.Model
+	numbers   bool
+	symbols   bool
+	uppercase bool
+	cursor    int // 0 length, 1 numbers, 2 symbols, 3 uppercase, 4 submit, 5 cancel
+}
+
+func newGenRandomForm() genRandomForm {
+	ti := textinput.New()
+	ti.Placeholder = "24"
+	ti.SetValue("24")
+	ti.CharLimit = 4
+	ti.Width = 8
+	return genRandomForm{
+		length:    ti,
+		numbers:   true,
+		symbols:   true,
+		uppercase: true,
+	}
+}
+
+func (f genRandomForm) Focus() tea.Cmd { return f.length.Focus() }
+
+func (m Model) viewGenerateRandomForm() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Random Password") + "\n\n")
+	f := m.genRandom
+	rows := []string{
+		LabelStyle.Render("Length    : ") + f.length.View(),
+		boolRow("Numbers   : ", f.numbers),
+		boolRow("Symbols   : ", f.symbols),
+		boolRow("Uppercase : ", f.uppercase),
+	}
+	for i, row := range rows {
+		if i == f.cursor && i != 0 {
+			b.WriteString(SelectedItemStyle.Render("› "+stripStyles(row)) + "\n")
+		} else if i == f.cursor {
+			b.WriteString(LabelStyle.Render("› ") + row + "\n")
+		} else {
+			b.WriteString("  " + row + "\n")
+		}
+	}
+	b.WriteString("\n")
+	b.WriteString(menuRow("Generate", f.cursor == 4))
+	b.WriteString(menuRow("Cancel", f.cursor == 5))
+	b.WriteString("\n" + HelpStyle.Render("tab/↓ next • space toggles • enter submits"))
+	return b.String()
+}
+
+func boolRow(label string, v bool) string {
+	mark := "[ ]"
+	if v {
+		mark = "[✓]"
+	}
+	return LabelStyle.Render(label) + ValueStyle.Render(mark)
+}
+
+func stripStyles(s string) string { return s } // already styled strings; passthrough
+
+func menuRow(label string, selected bool) string {
+	if selected {
+		return SelectedItemStyle.Render("› "+label) + "\n"
+	}
+	return ItemStyle.Render("  "+label) + "\n"
+}
+
+func (m Model) keyGenerateRandomForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	f := &m.genRandom
+	total := 6
+	switch msg.String() {
+	case "esc":
+		m.screen = screenGenerateChoose
+		return m, nil
+	case "tab", "down":
+		f.length.Blur()
+		f.cursor = (f.cursor + 1) % total
+		if f.cursor == 0 {
+			return m, f.length.Focus()
+		}
+		return m, nil
+	case "shift+tab", "up":
+		f.length.Blur()
+		f.cursor = (f.cursor - 1 + total) % total
+		if f.cursor == 0 {
+			return m, f.length.Focus()
+		}
+		return m, nil
+	case " ":
+		switch f.cursor {
+		case 1:
+			f.numbers = !f.numbers
+		case 2:
+			f.symbols = !f.symbols
+		case 3:
+			f.uppercase = !f.uppercase
+		}
+		return m, nil
+	case "enter":
+		switch f.cursor {
+		case 5:
+			m.screen = screenGenerateChoose
+			return m, nil
+		case 4:
+			length, err := strconv.Atoi(strings.TrimSpace(f.length.Value()))
+			if err != nil || length < 4 {
+				m.errMsg = "Length must be at least 4"
+				return m, nil
+			}
+			m.screen = screenLoading
+			m.loadingMsg = "Generating password..."
+			return m, generateRandomCmd(pass.GenerateRandomOpts{
+				Length: length, Numbers: f.numbers, Symbols: f.symbols, Uppercase: f.uppercase,
+			})
+		default:
+			// move to next field
+			f.length.Blur()
+			f.cursor = (f.cursor + 1) % total
+			if f.cursor == 0 {
+				return m, f.length.Focus()
+			}
+			return m, nil
+		}
+	}
+	if f.cursor == 0 {
+		var cmd tea.Cmd
+		f.length, cmd = f.length.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+// ----- Passphrase -----
+
+type genPassphraseForm struct {
+	count      textinput.Model
+	separator  textinput.Model
+	capitalize bool
+	numbers    bool
+	cursor     int // 0 count, 1 separator, 2 capitalize, 3 numbers, 4 submit, 5 cancel
+}
+
+func newGenPassphraseForm() genPassphraseForm {
+	c := textinput.New()
+	c.Placeholder = "5"
+	c.SetValue("5")
+	c.CharLimit = 2
+	c.Width = 6
+
+	s := textinput.New()
+	s.Placeholder = "-"
+	s.SetValue("-")
+	s.CharLimit = 3
+	s.Width = 6
+	return genPassphraseForm{count: c, separator: s, capitalize: false, numbers: false}
+}
+
+func (f genPassphraseForm) Focus() tea.Cmd { return f.count.Focus() }
+
+func (m Model) viewGeneratePassphraseForm() string {
+	var b strings.Builder
+	b.WriteString(TitleStyle.Render("Passphrase") + "\n\n")
+	f := m.genPassphrase
+	rows := []string{
+		LabelStyle.Render("Words      : ") + f.count.View(),
+		LabelStyle.Render("Separator  : ") + f.separator.View(),
+		boolRow("Capitalize : ", f.capitalize),
+		boolRow("Numbers    : ", f.numbers),
+	}
+	for i, row := range rows {
+		marker := "  "
+		if i == f.cursor {
+			marker = LabelStyle.Render("› ")
+		}
+		b.WriteString(marker + row + "\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(menuRow("Generate", f.cursor == 4))
+	b.WriteString(menuRow("Cancel", f.cursor == 5))
+	b.WriteString("\n" + HelpStyle.Render("tab/↓ next • space toggles • enter submits"))
+	return b.String()
+}
+
+func (m Model) keyGeneratePassphraseForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	f := &m.genPassphrase
+	total := 6
+	blur := func() {
+		f.count.Blur()
+		f.separator.Blur()
+	}
+	focusCurrent := func() tea.Cmd {
+		switch f.cursor {
+		case 0:
+			return f.count.Focus()
+		case 1:
+			return f.separator.Focus()
+		}
+		return nil
+	}
+	switch msg.String() {
+	case "esc":
+		m.screen = screenGenerateChoose
+		return m, nil
+	case "tab", "down":
+		blur()
+		f.cursor = (f.cursor + 1) % total
+		return m, focusCurrent()
+	case "shift+tab", "up":
+		blur()
+		f.cursor = (f.cursor - 1 + total) % total
+		return m, focusCurrent()
+	case " ":
+		switch f.cursor {
+		case 2:
+			f.capitalize = !f.capitalize
+		case 3:
+			f.numbers = !f.numbers
+		default:
+			// space in text field — pass through.
+			return m.passphraseTextInput(msg)
+		}
+		return m, nil
+	case "enter":
+		switch f.cursor {
+		case 5:
+			m.screen = screenGenerateChoose
+			return m, nil
+		case 4:
+			count, err := strconv.Atoi(strings.TrimSpace(f.count.Value()))
+			if err != nil || count < 2 {
+				m.errMsg = "Word count must be at least 2"
+				return m, nil
+			}
+			sep := f.separator.Value()
+			if sep == "" {
+				sep = "-"
+			}
+			m.screen = screenLoading
+			m.loadingMsg = "Generating passphrase..."
+			return m, generatePassphraseCmd(pass.GeneratePassphraseOpts{
+				Count: count, Separator: sep, Capitalize: f.capitalize, Numbers: f.numbers,
+			})
+		default:
+			blur()
+			f.cursor = (f.cursor + 1) % total
+			return m, focusCurrent()
+		}
+	}
+	return m.passphraseTextInput(msg)
+}
+
+func (m Model) passphraseTextInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch m.genPassphrase.cursor {
+	case 0:
+		m.genPassphrase.count, cmd = m.genPassphrase.count.Update(msg)
+	case 1:
+		m.genPassphrase.separator, cmd = m.genPassphrase.separator.Update(msg)
+	}
+	return m, cmd
+}
+
+// keep fmt imported so go vet is happy when fields toggle
+var _ = fmt.Sprintf
