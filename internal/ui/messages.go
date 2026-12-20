@@ -62,6 +62,22 @@ type totpLoadedMsg struct {
 	err    error
 }
 
+// viewAction is what to do once an item's details have loaded.
+type viewAction int
+
+const (
+	viewDetail viewAction = iota
+	viewEdit
+	viewCopyPassword
+	viewCopyUser
+)
+
+type itemViewedMsg struct {
+	item pass.Item
+	then viewAction
+	err  error
+}
+
 type clipboardCopiedMsg struct {
 	label string
 	err   error

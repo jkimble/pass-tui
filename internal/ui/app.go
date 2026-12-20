@@ -62,7 +62,6 @@ type Model struct {
 	// Item list
 	items         []pass.Item
 	itemsCursor   int
-	revealAll     bool
 	itemFilter    textinput.Model
 	itemsFiltered []int // indices into items
 	filterMode    bool
@@ -275,6 +274,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.screen = screenLoading
 		m.loadingMsg = "Refreshing items..."
 		return m, tea.Batch(flashClearCmd(2*time.Second), loadItemsCmd(m.currentVault))
+
+	case itemViewedMsg:
+		if msg.err != nil {
+			m.errMsg = "Couldn't load item: " + msg.err.Error()
+			if m.screen == screenLoading {
+				m.screen = screenItemList
+			}
+			return m, nil
+		}
+		it := msg.item
+		// Cache the details on the list entry, keeping list-only fields like Type.
+		for i := range m.items {
+			if m.items[i].ItemID == it.ItemID {
+				m.items[i].Content = it.Content
+				m.items[i].Loaded = true
+				it = m.items[i]
+				break
+			}
+		}
+		return m.afterView(it, msg.then)
 
 	case totpLoadedMsg:
 		if msg.err != nil {
@@ -641,7 +660,7 @@ func itemMatches(it pass.Item, q string) bool {
 	if l := it.Content.Content.Login; l != nil {
 		if strings.Contains(strings.ToLower(l.Username), q) ||
 			strings.Contains(strings.ToLower(l.Email), q) ||
-			strings.Contains(strings.ToLower(l.URL), q) {
+			strings.Contains(strings.ToLower(strings.Join(l.URLs, " ")), q) {
 			return true
 		}
 	}
@@ -666,45 +685,22 @@ func (m Model) viewItemList() string {
 		return b.String()
 	}
 
-	// Compute widths.
-	titleW, userW := 28, 28
+	// Compute widths. `item list` only gives titles, types and timestamps;
+	// login details need `item view`, which isn't wired up yet.
+	titleW := 36
 	if m.width > 100 {
-		titleW = m.width / 4
-		userW = m.width / 4
+		titleW = m.width / 2
 	}
 
-	header := fmt.Sprintf("  %-*s  %-*s  %-12s  %-3s",
-		titleW, "Title", userW, "Username", "Password", "2FA")
+	header := fmt.Sprintf("  %-*s  %-12s  %s", titleW, "Title", "Type", "Last used")
 	b.WriteString(DimStyle.Render(header) + "\n")
 
 	for visIdx, idx := range m.itemsFiltered {
 		it := m.items[idx]
-		login := it.Content.Content.Login
-		user := "—"
-		pw := "—"
-		totp := " "
-		if login != nil {
-			if login.Email != "" {
-				user = login.Email
-			} else if login.Username != "" {
-				user = login.Username
-			}
-			if login.Password != "" {
-				if m.revealAll {
-					pw = login.Password
-				} else {
-					pw = "••••••••"
-				}
-			}
-			if login.TotpURI != "" {
-				totp = "✓"
-			}
-		}
-		row := fmt.Sprintf("  %-*s  %-*s  %-12s  %-3s",
+		row := fmt.Sprintf("  %-*s  %-12s  %s",
 			titleW, truncate(it.Content.Title, titleW),
-			userW, truncate(user, userW),
-			truncate(pw, 12),
-			totp,
+			truncate(it.Type, 12),
+			formatTime(it.LastUseTime),
 		)
 		if visIdx == m.itemsCursor {
 			b.WriteString(SelectedItemStyle.Render("›"+row[1:]) + "\n")
@@ -713,7 +709,7 @@ func (m Model) viewItemList() string {
 		}
 	}
 
-	help := "↑/↓ • enter detail • r reveal • / filter • n new • d delete • e edit • esc back"
+	help := "↑/↓ • enter detail • / filter • n new • d delete • e edit • esc back"
 	b.WriteString(HelpStyle.Render(help))
 	return b.String()
 }
@@ -762,8 +758,6 @@ func (m Model) keyItemList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.itemsCursor < len(m.itemsFiltered)-1 {
 			m.itemsCursor++
 		}
-	case "r":
-		m.revealAll = !m.revealAll
 	case "/":
 		m.filterMode = true
 		m.itemFilter.Focus()
@@ -774,10 +768,7 @@ func (m Model) keyItemList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.form.Focus()
 	case "e":
 		if it, ok := m.selectedItem(); ok {
-			m.editingItem = it
-			m.form = newLoginForm(it)
-			m.screen = screenItemEdit
-			return m, m.form.Focus()
+			return m.withDetails(it, viewEdit)
 		}
 	case "d":
 		if it, ok := m.selectedItem(); ok {
@@ -786,30 +777,72 @@ func (m Model) keyItemList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "c":
 		if it, ok := m.selectedItem(); ok {
-			if l := it.Content.Content.Login; l != nil && l.Password != "" {
-				return m, copyToClipboardCmd("Password", l.Password)
-			}
+			return m.withDetails(it, viewCopyPassword)
 		}
 	case "u":
 		if it, ok := m.selectedItem(); ok {
-			if l := it.Content.Content.Login; l != nil {
-				v := l.Email
-				if v == "" {
-					v = l.Username
-				}
-				if v != "" {
-					return m, copyToClipboardCmd("Username", v)
-				}
-			}
+			return m.withDetails(it, viewCopyUser)
 		}
 	case "enter":
-		if _, ok := m.selectedItem(); ok {
-			m.screen = screenItemDetail
-			m.revealDetail = false
-			m.totpCode = ""
+		if it, ok := m.selectedItem(); ok {
+			return m.withDetails(it, viewDetail)
 		}
 	case "esc", "q":
 		m.screen = screenVaultList
+	}
+	return m, nil
+}
+
+// withDetails runs then on it, first fetching its details with
+// `pass-cli item view` if they haven't been loaded yet.
+func (m Model) withDetails(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
+	if it.Loaded {
+		return m.afterView(it, then)
+	}
+	if then == viewDetail || then == viewEdit {
+		m.screen = screenLoading
+		m.loadingMsg = "Loading " + it.Content.Title + "..."
+	}
+	return m, viewItemCmd(it, then)
+}
+
+// afterView carries out then once it's details are available.
+func (m Model) afterView(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
+	l := it.Content.Content.Login
+	switch then {
+	case viewDetail:
+		m.screen = screenItemDetail
+		m.revealDetail = false
+		m.totpCode = ""
+	case viewEdit:
+		if l == nil {
+			m.screen = screenItemList
+			m.errMsg = "Only logins can be edited"
+			return m, nil
+		}
+		m.editingItem = it
+		m.form = newLoginForm(it)
+		m.screen = screenItemEdit
+		return m, m.form.Focus()
+	case viewCopyPassword:
+		if l == nil || l.Password == "" {
+			m.errMsg = "This item has no password"
+			return m, nil
+		}
+		return m, copyToClipboardCmd("Password", l.Password)
+	case viewCopyUser:
+		v := ""
+		if l != nil {
+			v = l.Email
+			if v == "" {
+				v = l.Username
+			}
+		}
+		if v == "" {
+			m.errMsg = "This item has no username or email"
+			return m, nil
+		}
+		return m, copyToClipboardCmd("Username", v)
 	}
 	return m, nil
 }
@@ -839,8 +872,12 @@ func (m Model) viewItemDetail() string {
 			}
 			rows = append(rows, [2]string{"Password", pw})
 		}
-		if l.URL != "" {
-			rows = append(rows, [2]string{"URL", l.URL})
+		for i, u := range l.URLs {
+			label := "URL"
+			if i > 0 {
+				label = ""
+			}
+			rows = append(rows, [2]string{label, u})
 		}
 		if l.TotpURI != "" {
 			code := m.totpCode
@@ -902,10 +939,7 @@ func (m Model) keyItemDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "e":
 		if it, ok := m.selectedItem(); ok {
-			m.editingItem = it
-			m.form = newLoginForm(it)
-			m.screen = screenItemEdit
-			return m, m.form.Focus()
+			return m.withDetails(it, viewEdit)
 		}
 	case "d":
 		if it, ok := m.selectedItem(); ok {
@@ -1049,10 +1083,7 @@ func (m Model) keySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "c":
 		if m.searchCursor < len(m.searchResults) {
-			it := m.searchResults[m.searchCursor].Item
-			if l := it.Content.Content.Login; l != nil && l.Password != "" {
-				return m, copyToClipboardCmd("Password", l.Password)
-			}
+			return m.withDetails(m.searchResults[m.searchCursor].Item, viewCopyPassword)
 		}
 		return m, nil
 	}
@@ -1238,6 +1269,20 @@ func (m Model) keyLogoutConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // ----- Helpers -----
+
+// formatTime shows a pass-cli timestamp as a short date. Its exact format
+// isn't known yet, so anything that doesn't parse is shown as-is.
+func formatTime(s string) string {
+	if s == "" {
+		return "—"
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Local().Format("Jan 2, 2006")
+		}
+	}
+	return truncate(s, 20)
+}
 
 func truncate(s string, n int) string {
 	if n <= 0 {

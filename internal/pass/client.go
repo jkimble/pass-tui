@@ -23,11 +23,19 @@ type vaultList struct {
 }
 
 type LoginContent struct {
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	URL      string `json:"url"`
-	TotpURI  string `json:"totp_uri"`
+	Username string   `json:"username"`
+	Email    string   `json:"email"`
+	Password string   `json:"password"`
+	URLs     []string `json:"urls"`
+	TotpURI  string   `json:"totp_uri"`
+}
+
+// URL returns the login's first URL, or "" if it has none.
+func (l LoginContent) URL() string {
+	if len(l.URLs) == 0 {
+		return ""
+	}
+	return l.URLs[0]
 }
 
 type ItemContentInner struct {
@@ -40,14 +48,21 @@ type ItemContent struct {
 	Content ItemContentInner `json:"content"`
 }
 
+// Item is one entry from `pass-cli item list --output json`. The list output
+// is flat and has no login details (usernames, passwords, URLs, notes, TOTP);
+// those come from `item view`, so Content stays empty until that is added.
+// Only fields Pass TUI uses are declared; unknown fields are ignored.
 type Item struct {
-	ItemID   string      `json:"item_id"`
-	ShareID  string      `json:"share_id"`
-	VaultID  string      `json:"vault_id"`
-	Type     string      `json:"type"`
-	State    string      `json:"state"`
-	Content  ItemContent `json:"content"`
-	Modified int64       `json:"modify_time"`
+	ItemID      string      `json:"id"`
+	ShareID     string      `json:"share_id"`
+	VaultID     string      `json:"vault_id"`
+	State       string      `json:"state"`
+	Title       string      `json:"title"`
+	Type        string      `json:"item_type"`
+	LastUseTime string      `json:"last_use_time"`
+	Content     ItemContent `json:"-"`
+	// Loaded is true once Content has been filled in by ViewItem.
+	Loaded bool `json:"-"`
 }
 
 type itemList struct {
@@ -128,11 +143,65 @@ func FetchItems(vaultName string) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseItems(out)
+}
+
+// parseItems decodes `pass-cli item list --output json` output.
+func parseItems(out []byte) ([]Item, error) {
 	var il itemList
 	if err := json.Unmarshal(out, &il); err != nil {
 		return nil, fmt.Errorf("parse items: %w", err)
 	}
+	for i := range il.Items {
+		il.Items[i].Content.Title = il.Items[i].Title
+	}
 	return il.Items, nil
+}
+
+// viewResult is the shape of `pass-cli item view --output json`:
+// {"item": {"id", "share_id", "vault_id", "content": {...}, ...}, "attachments": []}.
+type viewResult struct {
+	Item struct {
+		ID          string      `json:"id"`
+		ShareID     string      `json:"share_id"`
+		VaultID     string      `json:"vault_id"`
+		State       string      `json:"state"`
+		LastUseTime string      `json:"last_use_time"`
+		Content     ItemContent `json:"content"`
+	} `json:"item"`
+}
+
+// ViewItem fetches one item's full details, including login fields.
+func ViewItem(shareID, itemID string) (Item, error) {
+	out, err := run(30*time.Second,
+		"item", "view",
+		"--share-id="+shareID,
+		"--item-id="+itemID,
+		"--output", "json",
+	)
+	if err != nil {
+		return Item{}, err
+	}
+	return parseView(out)
+}
+
+// parseView decodes `pass-cli item view --output json` output.
+func parseView(out []byte) (Item, error) {
+	var v viewResult
+	if err := json.Unmarshal(out, &v); err != nil {
+		return Item{}, fmt.Errorf("parse item: %w", err)
+	}
+	it := v.Item
+	return Item{
+		ItemID:      it.ID,
+		ShareID:     it.ShareID,
+		VaultID:     it.VaultID,
+		State:       it.State,
+		Title:       it.Content.Title,
+		LastUseTime: it.LastUseTime,
+		Content:     it.Content,
+		Loaded:      true,
+	}, nil
 }
 
 // FetchAllItems lists items from every vault. Returns (vaultName -> items).
@@ -295,14 +364,53 @@ func ItemTOTP(shareID, itemID string) (TotpResult, error) {
 	if err != nil {
 		return TotpResult{}, err
 	}
-	var r TotpResult
-	if err := json.Unmarshal(out, &r); err != nil {
-		// Fall back to plain text on stdout.
-		s := strings.TrimSpace(string(out))
-		if s == "" {
-			return TotpResult{}, err
+	return parseTOTP(out)
+}
+
+// parseTOTP pulls the code out of `pass-cli item totp` output. The JSON
+// format isn't known yet, so it accepts any JSON containing a 6-8 digit
+// string, or plain text that is one.
+func parseTOTP(out []byte) (TotpResult, error) {
+	var v any
+	if err := json.Unmarshal(out, &v); err == nil {
+		if code, ok := findCode(v); ok {
+			return TotpResult{Code: code}, nil
 		}
+	}
+	if s := strings.TrimSpace(string(out)); isCode(s) {
 		return TotpResult{Code: s}, nil
 	}
-	return r, nil
+	return TotpResult{}, errors.New("couldn't find a TOTP code in pass-cli's output")
+}
+
+func findCode(v any) (string, bool) {
+	switch t := v.(type) {
+	case string:
+		return t, isCode(t)
+	case map[string]any:
+		for _, val := range t {
+			if code, ok := findCode(val); ok {
+				return code, true
+			}
+		}
+	case []any:
+		for _, val := range t {
+			if code, ok := findCode(val); ok {
+				return code, true
+			}
+		}
+	}
+	return "", false
+}
+
+func isCode(s string) bool {
+	if len(s) < 6 || len(s) > 8 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

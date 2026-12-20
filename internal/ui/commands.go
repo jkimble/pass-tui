@@ -89,6 +89,13 @@ func logoutCmd() tea.Cmd {
 	}
 }
 
+func viewItemCmd(it pass.Item, then viewAction) tea.Cmd {
+	return func() tea.Msg {
+		full, err := pass.ViewItem(it.ShareID, it.ItemID)
+		return itemViewedMsg{item: full, then: then, err: err}
+	}
+}
+
 func itemTOTPCmd(it pass.Item) tea.Cmd {
 	return func() tea.Msg {
 		r, err := pass.ItemTOTP(it.ShareID, it.ItemID)

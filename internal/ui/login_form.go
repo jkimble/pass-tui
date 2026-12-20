@@ -10,9 +10,10 @@ import (
 )
 
 type loginForm struct {
-	fields []textinput.Model
-	cursor int
-	labels []string
+	fields   []textinput.Model
+	cursor   int
+	labels   []string
+	original []string // values the form opened with
 	// "Title", "Username", "Email", "Password", "URL"
 }
 
@@ -37,9 +38,28 @@ func newLoginForm(it pass.Item) loginForm {
 		fields[1].SetValue(l.Username)
 		fields[2].SetValue(l.Email)
 		fields[3].SetValue(l.Password)
-		fields[4].SetValue(l.URL)
+		fields[4].SetValue(l.URL())
 	}
-	return loginForm{fields: fields, labels: labels}
+	original := make([]string, len(fields))
+	for i := range fields {
+		original[i] = fields[i].Value()
+	}
+	return loginForm{fields: fields, labels: labels, original: original}
+}
+
+// changed returns the fields whose value differs from what the form opened
+// with, keyed by pass-cli field name. Blank fields are never sent, so a field
+// the form couldn't prefill can't be wiped by saving.
+func (f loginForm) changed() map[string]string {
+	names := []string{"title", "username", "email", "password", "url"}
+	out := map[string]string{}
+	for i, name := range names {
+		v := f.fields[i].Value()
+		if v != "" && v != f.original[i] {
+			out[name] = v
+		}
+	}
+	return out
 }
 
 func (f loginForm) Focus() tea.Cmd {
@@ -147,12 +167,10 @@ func (m Model) submitLoginForm(isEdit bool) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if isEdit {
-		fields := map[string]string{
-			"title":    title,
-			"username": m.form.fields[1].Value(),
-			"email":    m.form.fields[2].Value(),
-			"password": m.form.fields[3].Value(),
-			"url":      m.form.fields[4].Value(),
+		fields := m.form.changed()
+		if len(fields) == 0 {
+			m.errMsg = "Nothing changed"
+			return m, nil
 		}
 		m.screen = screenLoading
 		m.loadingMsg = "Saving changes..."
