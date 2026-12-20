@@ -2,21 +2,25 @@ package ui
 
 import "github.com/charmbracelet/lipgloss"
 
+// Colours adapt to the terminal's background: the Dark value is used on dark
+// backgrounds and the Light value on light ones. Lip Gloss turns colours off
+// when NO_COLOR is set.
 var (
-	ColorPrimary = lipgloss.Color("99")  // indigo/purple
-	ColorAccent  = lipgloss.Color("212") // pink
-	ColorMuted   = lipgloss.Color("240")
-	ColorSubtle  = lipgloss.Color("245")
-	ColorText    = lipgloss.Color("252")
-	ColorBright  = lipgloss.Color("231")
-	ColorSuccess = lipgloss.Color("42")
-	ColorWarn    = lipgloss.Color("214")
-	ColorDanger  = lipgloss.Color("203")
-	ColorInfo    = lipgloss.Color("39")
+	ColorPrimary   = lipgloss.AdaptiveColor{Light: "56", Dark: "99"}   // indigo/purple
+	ColorAccent    = lipgloss.AdaptiveColor{Light: "162", Dark: "212"} // pink
+	ColorMuted     = lipgloss.AdaptiveColor{Light: "246", Dark: "240"}
+	ColorSubtle    = lipgloss.AdaptiveColor{Light: "242", Dark: "245"}
+	ColorText      = lipgloss.AdaptiveColor{Light: "236", Dark: "252"}
+	ColorStrong    = lipgloss.AdaptiveColor{Light: "232", Dark: "231"}
+	ColorOnPrimary = lipgloss.AdaptiveColor{Light: "231", Dark: "231"} // text on the primary colour
+	ColorSuccess   = lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
+	ColorWarn      = lipgloss.AdaptiveColor{Light: "130", Dark: "214"}
+	ColorDanger    = lipgloss.AdaptiveColor{Light: "160", Dark: "203"}
+	ColorInfo      = lipgloss.AdaptiveColor{Light: "25", Dark: "39"}
 
 	HeaderStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(ColorBright).
+			Foreground(ColorOnPrimary).
 			Background(ColorPrimary).
 			Padding(0, 2)
 
@@ -41,10 +45,10 @@ var (
 
 	LabelStyle  = lipgloss.NewStyle().Foreground(ColorSubtle)
 	ValueStyle  = lipgloss.NewStyle().Foreground(ColorText)
-	StrongStyle = lipgloss.NewStyle().Foreground(ColorBright).Bold(true)
+	StrongStyle = lipgloss.NewStyle().Foreground(ColorStrong).Bold(true)
 
 	SelectedItemStyle = lipgloss.NewStyle().
-				Foreground(ColorBright).
+				Foreground(ColorOnPrimary).
 				Background(ColorPrimary).
 				Bold(true).
 				Padding(0, 1)

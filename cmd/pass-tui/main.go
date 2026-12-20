@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 
+	"github.com/jkimble/pass-tui/internal/config"
 	"github.com/jkimble/pass-tui/internal/pass"
 	"github.com/jkimble/pass-tui/internal/ui"
 )
@@ -75,8 +76,20 @@ func runTUI(opts ...ui.Option) error {
 	if _, err := exec.LookPath("pass-cli"); err != nil {
 		return fmt.Errorf("pass-cli is not installed or not on PATH.\nSee https://protonpass.github.io/pass-cli/get-started/installation/")
 	}
+	// A missing or unreadable settings file means defaults, and the mouse
+	// question gets asked (again).
+	cfg, err := config.Load()
+	if err != nil {
+		cfg = config.Config{}
+	}
+	opts = append(opts, ui.WithConfig(cfg, config.Save))
+
+	programOpts := []tea.ProgramOption{tea.WithAltScreen()}
+	if cfg.Mouse != nil && *cfg.Mouse {
+		programOpts = append(programOpts, tea.WithMouseCellMotion())
+	}
 	model := ui.NewModelWithOptions(opts...)
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := tea.NewProgram(model, programOpts...)
 	final, err := p.Run()
 	// Don't leave a copied password on the clipboard after quitting early.
 	if m, ok := final.(ui.Model); ok {

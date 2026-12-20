@@ -17,7 +17,7 @@ go install github.com/jkimble/pass-tui/cmd/pass-tui@latest
 
 Run `pass-tui`. If you aren't logged in, it offers to log you in. `pass-tui search`, `generate` and `user` open those screens directly, and `pass-tui logout` logs you out.
 
-Each screen lists its keys at the bottom. The main ones:
+Each screen lists its keys at the bottom, and `?` shows them all. Mouse support is optional: Pass TUI asks the first time you run it, and you can change it in Settings. The main keys:
 
 | Key      | What it does                              |
 | -------- | ----------------------------------------- |

@@ -69,6 +69,7 @@ const (
 	viewEdit
 	viewCopyPassword
 	viewCopyUser
+	viewPreview // just load it, for the details pane
 )
 
 type itemViewedMsg struct {

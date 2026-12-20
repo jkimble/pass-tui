@@ -11,6 +11,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	zone "github.com/lrstanley/bubblezone"
+
+	"github.com/jkimble/pass-tui/internal/config"
 	"github.com/jkimble/pass-tui/internal/pass"
 )
 
@@ -33,6 +36,8 @@ const (
 	screenGenerateResult
 	screenUserInfo
 	screenLogoutConfirm
+	screenMousePrompt
+	screenSettings
 )
 
 // Model is the root tea.Model.
@@ -46,9 +51,20 @@ type Model struct {
 	spinner     spinner.Model
 	flashMsg    string
 	clipHash    string // hash of a copied secret waiting to be cleared
-	revealGen   int    // bumped each time the password is shown or hidden
-	flashStyle  lipgloss.Style
-	errMsg      string
+
+	// Settings and mouse
+	cfg            config.Config
+	saveConfig     func(config.Config) error
+	mouseOn        bool
+	pendingLogin   *loginCheckedMsg // login check that finished during the mouse question
+	promptCursor   int
+	settingsCursor int
+	showHelp       bool
+	previewID      string // item the details pane was last asked to load
+	previewErr     string
+	revealGen      int // bumped each time the password is shown or hidden
+	flashStyle     lipgloss.Style
+	errMsg         string
 
 	// Login
 	loggedIn bool
@@ -138,6 +154,16 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	// Load details for the side pane when the selected item changes.
+	if nm, ok := next.(Model); ok {
+		nm, preview := nm.schedulePreview()
+		return nm, tea.Batch(cmd, preview)
+	}
+	return next, cmd
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -172,6 +198,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onRevealHide(msg), nil
 
 	case loginCheckedMsg:
+		if m.screen == screenMousePrompt {
+			// Finish the question first; this is handled once it's answered.
+			m.pendingLogin = &msg
+			return m, nil
+		}
 		m.loggedIn = msg.loggedIn
 		if !m.loggedIn {
 			m.screen = screenLoginPrompt
@@ -310,6 +341,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(flashClearCmd(2*time.Second), loadItemsCmd(m.currentVault))
 
 	case itemViewedMsg:
+		if msg.err != nil && msg.then == viewPreview {
+			m.previewErr = msg.err.Error()
+			return m, nil
+		}
 		if msg.err != nil {
 			m.errMsg = "Couldn't load item: " + msg.err.Error()
 			if m.screen == screenLoading {
@@ -332,8 +367,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case totpLoadedMsg:
 		return m.handleTOTPLoaded(msg), nil
 
+	case previewMsg:
+		return m.loadPreview(msg)
+
 	case totpTickMsg:
 		return m.handleTOTPTick(msg)
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 
 	case tea.KeyMsg:
 		// Global shortcuts.
@@ -387,8 +428,15 @@ func (m Model) View() string {
 		body = m.viewUserInfo()
 	case screenLogoutConfirm:
 		body = m.viewLogoutConfirm()
+	case screenMousePrompt:
+		body = m.viewMousePrompt()
+	case screenSettings:
+		body = m.viewSettings()
 	default:
 		body = "Unknown screen"
+	}
+	if m.showHelp {
+		body = m.viewHelp()
 	}
 
 	parts := []string{header}
@@ -402,7 +450,8 @@ func (m Model) View() string {
 	if m.flashMsg != "" {
 		parts = append(parts, m.flashStyle.Render(m.flashMsg))
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, parts...) + "\n"
+	// Scan records where each clickable row ended up and strips its markers.
+	return zone.Scan(lipgloss.JoinVertical(lipgloss.Left, parts...) + "\n")
 }
 
 // enterStartScreen routes to the configured initial screen after a successful login check.
@@ -456,6 +505,8 @@ func (m Model) breadcrumbs() string {
 		return Crumb("Home", "User Info")
 	case screenLogoutConfirm:
 		return Crumb("Home", "Logout")
+	case screenSettings:
+		return Crumb("Home", "Settings")
 	}
 	return ""
 }
@@ -475,6 +526,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Clear inline error on any key.
 	m.errMsg = ""
+
+	// Any key closes the help screen; ? opens it where it isn't typed text.
+	if m.showHelp {
+		m.showHelp = false
+		return m, nil
+	}
+	if msg.String() == "?" && m.helpAvailable() {
+		m.showHelp = true
+		return m, nil
+	}
 
 	switch m.screen {
 	case screenLoginPrompt:
@@ -507,6 +568,10 @@ func (m Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.keyUserInfo(msg)
 	case screenLogoutConfirm:
 		return m.keyLogoutConfirm(msg)
+	case screenMousePrompt:
+		return m.keyMousePrompt(msg)
+	case screenSettings:
+		return m.keySettings(msg)
 	}
 	return m, nil
 }
@@ -525,11 +590,7 @@ func (m Model) viewLoginPrompt() string {
 	var b strings.Builder
 	b.WriteString(WarnStyle.Render("⚠ You are not logged in to Proton Pass CLI.") + "\n\n")
 	for i, opt := range loginPromptOptions {
-		if i == m.homeCursor {
-			b.WriteString(SelectedItemStyle.Render("› "+opt) + "\n")
-		} else {
-			b.WriteString(ItemStyle.Render("  "+opt) + "\n")
-		}
+		b.WriteString(m.menuLine(screenLoginPrompt, i, opt, i == m.homeCursor))
 	}
 	b.WriteString(HelpStyle.Render("↑/↓ select • enter confirm • q quit"))
 	return b.String()
@@ -598,6 +659,11 @@ var homeOptions = []struct {
 		m.loadingMsg = "Loading user info..."
 		return m, loadUserInfoCmd()
 	}},
+	{label: "Settings", screen: screenSettings, setup: func(m Model) (Model, tea.Cmd) {
+		m.screen = screenSettings
+		m.settingsCursor = 0
+		return m, nil
+	}},
 	{label: "Log Out", screen: screenLogoutConfirm, setup: func(m Model) (Model, tea.Cmd) {
 		m.screen = screenLogoutConfirm
 		m.logoutCursor = 1
@@ -612,13 +678,9 @@ func (m Model) viewHome() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("What would you like to do?") + "\n\n")
 	for i, opt := range homeOptions {
-		if i == m.homeCursor {
-			b.WriteString(SelectedItemStyle.Render("› "+opt.label) + "\n")
-		} else {
-			b.WriteString(ItemStyle.Render("  "+opt.label) + "\n")
-		}
+		b.WriteString(m.menuLine(screenHome, i, opt.label, i == m.homeCursor))
 	}
-	b.WriteString(HelpStyle.Render("↑/↓ navigate • enter select • q quit"))
+	b.WriteString(HelpStyle.Render("↑/↓ navigate • enter select • q quit • ? help"))
 	return b.String()
 }
 
@@ -654,13 +716,9 @@ func (m Model) viewVaultList() string {
 		if v.Count > 0 {
 			line += DimStyle.Render(fmt.Sprintf("  (%d)", v.Count))
 		}
-		if i == m.vaultsCursor {
-			b.WriteString(SelectedItemStyle.Render("› "+line) + "\n")
-		} else {
-			b.WriteString(ItemStyle.Render("  "+line) + "\n")
-		}
+		b.WriteString(m.menuLine(screenVaultList, i, line, i == m.vaultsCursor))
 	}
-	b.WriteString(HelpStyle.Render("↑/↓ • enter open • esc home"))
+	b.WriteString(HelpStyle.Render("↑/↓ • enter open • esc home • ? help"))
 	return b.String()
 }
 
@@ -737,30 +795,42 @@ func (m Model) viewItemList() string {
 		return b.String()
 	}
 
-	// Compute widths. `item list` only gives titles, types and timestamps;
-	// login details need `item view`, which isn't wired up yet.
+	// Column widths. On wide terminals the list shares the screen with a
+	// details pane, so the "Last used" column is dropped.
+	twoPane := m.twoPane()
 	titleW := 36
-	if m.width > 100 {
+	listW := 0
+	if twoPane {
+		listW = m.width * 11 / 20
+		titleW = listW - 2 - 2 - 12 - 3
+	} else if m.width > 100 {
 		titleW = m.width / 2
 	}
 
-	header := "  " + pad("Title", titleW) + "  " + pad("Type", 12) + "  Last used"
-	b.WriteString(DimStyle.Render(" "+header) + "\n")
+	var list strings.Builder
+	header := "  " + pad("Title", titleW) + "  " + pad("Type", 12)
+	if !twoPane {
+		header += "  Last used"
+	}
+	list.WriteString(DimStyle.Render(" "+header) + "\n")
 
-	start, end := m.visibleWindow(m.itemsCursor, len(m.itemsFiltered), 10)
+	start, end := m.visibleWindow(m.itemsCursor, len(m.itemsFiltered), m.itemListReserved())
 	for visIdx := start; visIdx < end; visIdx++ {
 		it := m.items[m.itemsFiltered[visIdx]]
-		row := pad(truncate(it.Content.Title, titleW), titleW) + "  " +
-			pad(truncate(it.Type, 12), 12) + "  " +
-			formatTime(it.LastUseTime)
-		if visIdx == m.itemsCursor {
-			b.WriteString(SelectedItemStyle.Render("› "+row) + "\n")
-		} else {
-			b.WriteString(ItemStyle.Render("  "+row) + "\n")
+		row := pad(truncate(it.Content.Title, titleW), titleW) + "  " + pad(truncate(it.Type, 12), 12)
+		if !twoPane {
+			row += "  " + formatTime(it.LastUseTime)
 		}
+		list.WriteString(m.menuLine(screenItemList, visIdx, row, visIdx == m.itemsCursor))
+	}
+	if twoPane {
+		paneW := m.width - listW - 2
+		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(listW).Render(list.String()), "  ", m.previewPane(paneW)) + "\n")
+	} else {
+		b.WriteString(list.String())
 	}
 
-	help := "↑/↓ • enter detail • / filter • n new • d delete • e edit • esc back"
+	help := "↑/↓ • enter open • / filter • c/u copy • n new • e edit • d delete • esc back • ? help"
 	b.WriteString(HelpStyle.Render(help))
 	return b.String()
 }
@@ -908,6 +978,14 @@ func (m Model) viewItemDetail() string {
 	}
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render(it.Content.Title) + "\n\n")
+	b.WriteString(itemFields(it, m.revealDetail, m.totpRow(), 0))
+	b.WriteString("\n" + HelpStyle.Render("r reveal • c/u copy • t/y TOTP • e edit • d delete • esc back • ? help"))
+	return b.String()
+}
+
+// itemFields draws an item's details as label/value rows. totp is what to
+// show on the TOTP row. If maxW is above 0, values are cut to fit that width.
+func itemFields(it pass.Item, reveal bool, totp string, maxW int) string {
 	rows := [][2]string{}
 	rows = append(rows, [2]string{"Type", it.Type})
 	if l := it.Content.Content.Login; l != nil {
@@ -919,7 +997,7 @@ func (m Model) viewItemDetail() string {
 		}
 		if l.Password != "" {
 			pw := "••••••••"
-			if m.revealDetail {
+			if reveal {
 				pw = l.Password
 			}
 			rows = append(rows, [2]string{"Password", pw})
@@ -932,19 +1010,23 @@ func (m Model) viewItemDetail() string {
 			rows = append(rows, [2]string{label, u})
 		}
 		if l.TotpURI != "" {
-			rows = append(rows, [2]string{"TOTP", m.totpRow()})
+			rows = append(rows, [2]string{"TOTP", totp})
 		}
 	}
 	if it.Content.Note != "" {
 		rows = append(rows, [2]string{"Note", it.Content.Note})
 	}
 
-	labelW := 10
+	const labelW = 10
+	var b strings.Builder
 	for _, r := range rows {
+		value := r[1]
+		if maxW > 0 {
+			value = truncate(value, maxW-labelW-2)
+		}
 		label := LabelStyle.Render(fmt.Sprintf("%-*s", labelW, r[0]))
-		b.WriteString(label + "  " + ValueStyle.Render(r[1]) + "\n")
+		b.WriteString(label + "  " + ValueStyle.Render(value) + "\n")
 	}
-	b.WriteString("\n" + HelpStyle.Render("r reveal • c copy password • u copy username • t refresh TOTP • y copy TOTP • e edit • d delete • esc back"))
 	return b.String()
 }
 
@@ -1073,11 +1155,7 @@ func (m Model) viewSearch() string {
 			line := pad(truncate(hit.VaultName, vaultW), vaultW) + "  " +
 				pad(truncate(hit.Item.Content.Title, titleW), titleW) + "  " +
 				truncate(hit.Item.Type, 12)
-			if i == m.searchCursor {
-				b.WriteString(SelectedItemStyle.Render("› "+line) + "\n")
-			} else {
-				b.WriteString(ItemStyle.Render("  "+line) + "\n")
-			}
+			b.WriteString(m.menuLine(screenSearch, i, line, i == m.searchCursor))
 		}
 		b.WriteString(DimStyle.Render(fmt.Sprintf("\n  %d match(es)", len(m.searchResults))) + "\n")
 	}
@@ -1189,13 +1267,9 @@ func (m Model) viewGenerateChoose() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render("Generate Password") + "\n\n")
 	for i, opt := range generateOptions {
-		if i == m.genChooseCursor {
-			b.WriteString(SelectedItemStyle.Render("› "+opt) + "\n")
-		} else {
-			b.WriteString(ItemStyle.Render("  "+opt) + "\n")
-		}
+		b.WriteString(m.menuLine(screenGenerateChoose, i, opt, i == m.genChooseCursor))
 	}
-	b.WriteString(HelpStyle.Render("↑/↓ • enter • esc home"))
+	b.WriteString(HelpStyle.Render("↑/↓ • enter • esc home • ? help"))
 	return b.String()
 }
 
@@ -1242,7 +1316,7 @@ func (m Model) viewGenerateResult() string {
 		}
 		b.WriteString("\n" + LabelStyle.Render("Strength: ") + style.Render(m.genScore) + "\n")
 	}
-	b.WriteString("\n" + HelpStyle.Render("c copy • r generate again • esc back"))
+	b.WriteString("\n" + HelpStyle.Render("c copy • r generate again • esc back • ? help"))
 	return b.String()
 }
 
@@ -1282,7 +1356,7 @@ func (m Model) viewUserInfo() string {
 			b.WriteString(LabelStyle.Render(fmt.Sprintf("%-*s", labelW, k)) + "  " + ValueStyle.Render(formatValue(v)) + "\n")
 		}
 	}
-	b.WriteString("\n" + HelpStyle.Render("esc back"))
+	b.WriteString("\n" + HelpStyle.Render("esc back • ? help"))
 	return b.String()
 }
 
@@ -1323,11 +1397,7 @@ func (m Model) viewLogoutConfirm() string {
 	var b strings.Builder
 	b.WriteString(WarnStyle.Render("Log out of Proton Pass CLI?") + "\n\n")
 	for i, opt := range logoutOptions {
-		if i == m.logoutCursor {
-			b.WriteString(SelectedItemStyle.Render("› "+opt) + "\n")
-		} else {
-			b.WriteString(ItemStyle.Render("  "+opt) + "\n")
-		}
+		b.WriteString(m.menuLine(screenLogoutConfirm, i, opt, i == m.logoutCursor))
 	}
 	b.WriteString(HelpStyle.Render("↑/↓ • enter • esc cancel"))
 	return b.String()
@@ -1357,6 +1427,15 @@ func (m Model) keyLogoutConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // ----- Helpers -----
+
+// itemListReserved is how many screen lines the item list's header, footer
+// and other text take up, leaving the rest for rows.
+func (m Model) itemListReserved() int {
+	if m.filterMode || m.itemFilter.Value() != "" {
+		return 11
+	}
+	return 10
+}
 
 // visibleWindow returns the range of rows [start, end) to draw so the cursor
 // row stays on screen. reserved is how many screen lines the rest of the
