@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -9,6 +10,7 @@ type keyHelp struct{ key, desc string }
 // screenKeys lists every key that works on a screen, for the ? help screen.
 func (m Model) screenKeys() (title string, keys []keyHelp) {
 	nav := []keyHelp{{"↑ ↓ (or k j)", "Move"}, {"enter", "Select"}}
+	clears := fmt.Sprintf("(clears after %ds)", m.cfg.ClipboardSecs())
 	switch m.screen {
 	case screenHome:
 		return "Home", append(nav, keyHelp{"q", "Quit"})
@@ -17,20 +19,24 @@ func (m Model) screenKeys() (title string, keys []keyHelp) {
 	case screenItemList:
 		return "Items in a vault", append(nav,
 			keyHelp{"/", "Filter the items"},
-			keyHelp{"c", "Copy the password (clears after 30s)"},
+			keyHelp{"s", "Sort by name or by last used"},
+			keyHelp{"c", "Copy the password " + clears},
 			keyHelp{"u", "Copy the username or email"},
-			keyHelp{"n", "Create a login"},
+			keyHelp{"o", "Open the URL in your browser"},
+			keyHelp{"n", "Create a login or note"},
 			keyHelp{"e", "Edit the selected login"},
 			keyHelp{"d", "Move the selected item to the trash"},
+			keyHelp{"t", "Show this vault's trash"},
 			keyHelp{"esc", "Back to Vaults"},
 		)
 	case screenItemDetail:
 		return "Item details", []keyHelp{
 			{"r", "Show or hide the password (hides after 15s)"},
-			{"c", "Copy the password (clears after 30s)"},
+			{"c", "Copy the password " + clears},
 			{"u", "Copy the username or email"},
+			{"o", "Open the URL in your browser"},
 			{"t", "Refresh the TOTP code"},
-			{"y", "Copy the TOTP code (clears after 30s)"},
+			{"y", "Copy the TOTP code " + clears},
 			{"e", "Edit this login"},
 			{"d", "Move this item to the trash"},
 			{"esc", "Back to the list"},
@@ -39,12 +45,20 @@ func (m Model) screenKeys() (title string, keys []keyHelp) {
 		return "Generate a password", append(nav, keyHelp{"esc", "Back to Home"})
 	case screenGenerateResult:
 		return "Generated password", []keyHelp{
-			{"c", "Copy it (clears after 30s)"},
+			{"c", "Copy it " + clears},
 			{"r", "Generate another"},
 			{"esc", "Back to Home"},
 		}
 	case screenSettings:
-		return "Settings", append(nav, keyHelp{"esc", "Back to Home"})
+		return "Settings", append(nav, keyHelp{"←/→", "Change the selected setting"}, keyHelp{"esc", "Back to Home"})
+	case screenNewItemChoose:
+		return "Create an item", append(nav, keyHelp{"l", "Create a login"}, keyHelp{"n", "Create a note"}, keyHelp{"esc", "Back to the list"})
+	case screenTrash:
+		return "Trash", []keyHelp{
+			{"↑ ↓ (or k j)", "Move"},
+			{"r", "Restore the selected item"},
+			{"esc", "Back to the list"},
+		}
 	case screenUserInfo:
 		return "User info", []keyHelp{{"esc", "Back to Home"}}
 	}
@@ -57,7 +71,7 @@ func (m Model) helpAvailable() bool {
 		return false
 	}
 	switch m.screen {
-	case screenSearch, screenItemCreate, screenItemEdit,
+	case screenSearch, screenItemCreate, screenItemEdit, screenNoteCreate,
 		screenGenerateRandom, screenGeneratePassphrase,
 		screenLoading, screenMousePrompt:
 		return false

@@ -21,10 +21,10 @@ type genRandomForm struct {
 	cursor    int // 0 length, 1 numbers, 2 symbols, 3 uppercase, 4 submit, 5 cancel
 }
 
-func newGenRandomForm() genRandomForm {
+func newGenRandomForm(length int) genRandomForm {
 	ti := newTextInput()
-	ti.Placeholder = "24"
-	ti.SetValue("24")
+	ti.Placeholder = strconv.Itoa(length)
+	ti.SetValue(strconv.Itoa(length))
 	ti.CharLimit = 4
 	ti.SetWidth(8)
 	return genRandomForm{

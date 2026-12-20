@@ -157,7 +157,16 @@ func FetchVaults() ([]Vault, error) {
 
 // FetchItems lists active items in a vault.
 func FetchItems(vaultName string) ([]Item, error) {
-	out, err := run(60*time.Second, "item", "list", vaultName, "--filter-state=active", "--output", "json")
+	return fetchItemsInState(vaultName, "active")
+}
+
+// FetchTrashedItems lists the items in a vault's trash.
+func FetchTrashedItems(vaultName string) ([]Item, error) {
+	return fetchItemsInState(vaultName, "trashed")
+}
+
+func fetchItemsInState(vaultName, state string) ([]Item, error) {
+	out, err := run(60*time.Second, "item", "list", vaultName, "--filter-state="+state, "--output", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -431,6 +440,39 @@ func TrashItem(shareID, itemID, vaultName, title string) error {
 		args = append(args, "--vault-name="+vaultName, "--item-title="+title)
 	}
 	_, err := run(30*time.Second, args...)
+	return err
+}
+
+// UntrashItem restores an item from the trash.
+func UntrashItem(shareID, itemID string) error {
+	_, err := run(30*time.Second, "item", "untrash", "--share-id="+shareID, "--item-id="+itemID)
+	return err
+}
+
+// noteTemplate is the JSON `pass-cli item create note --from-template` reads,
+// matching the shape `--get-template` prints.
+type noteTemplate struct {
+	Title       string  `json:"title"`
+	Note        *string `json:"note"`
+	ExtraFields []any   `json:"extra_fields"`
+}
+
+func noteTemplateJSON(title, note string) ([]byte, error) {
+	return json.Marshal(noteTemplate{Title: title, Note: optional(note), ExtraFields: []any{}})
+}
+
+// CreateNote creates a note. Like CreateLogin, the content goes to pass-cli
+// on standard input instead of as command-line arguments.
+func CreateNote(vaultName, title, note string) error {
+	data, err := noteTemplateJSON(title, note)
+	if err != nil {
+		return err
+	}
+	_, err = runWithInput(60*time.Second, data,
+		"item", "create", "note",
+		"--vault-name="+vaultName,
+		"--from-template", "-",
+	)
 	return err
 }
 

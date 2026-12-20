@@ -10,10 +10,82 @@ import (
 	"path/filepath"
 )
 
-// Config is the saved settings file.
+// Config is the saved settings file. Zero values mean "use the default".
 type Config struct {
 	// Mouse is nil until you've answered the first-run question.
 	Mouse *bool `json:"mouse,omitempty"`
+
+	// PasswordLength is the starting length in the password generator.
+	PasswordLength int `json:"password_length,omitempty"`
+
+	// ClipboardSeconds is how long a copied password or TOTP code stays on
+	// the clipboard.
+	ClipboardSeconds int `json:"clipboard_seconds,omitempty"`
+
+	// Sort is how item lists are ordered: SortName or SortRecent.
+	Sort string `json:"sort,omitempty"`
+}
+
+const (
+	SortName   = "name"   // A to Z
+	SortRecent = "recent" // last used first
+
+	DefaultPasswordLength   = 24
+	DefaultClipboardSeconds = 30
+)
+
+// Choices offered in Settings.
+var (
+	PasswordLengths  = []int{16, 20, 24, 32, 40, 64}
+	ClipboardChoices = []int{10, 20, 30, 45, 60, 90}
+)
+
+// PasswordLen gives the generator's starting length, falling back to the
+// default for missing or unreasonable values.
+func (c Config) PasswordLen() int {
+	if c.PasswordLength < 8 || c.PasswordLength > 128 {
+		return DefaultPasswordLength
+	}
+	return c.PasswordLength
+}
+
+// ClipboardSecs gives how long copied secrets stay on the clipboard, falling
+// back to the default for missing or unreasonable values.
+func (c Config) ClipboardSecs() int {
+	if c.ClipboardSeconds < 5 || c.ClipboardSeconds > 600 {
+		return DefaultClipboardSeconds
+	}
+	return c.ClipboardSeconds
+}
+
+// SortOrder gives the item list order, SortName unless set to SortRecent.
+func (c Config) SortOrder() string {
+	if c.Sort == SortRecent {
+		return SortRecent
+	}
+	return SortName
+}
+
+// Next returns the choice after current in choices, wrapping around. A value
+// that isn't one of the choices moves to the first one above it.
+func Next(choices []int, current int) int {
+	for _, v := range choices {
+		if v > current {
+			return v
+		}
+	}
+	return choices[0]
+}
+
+// Prev returns the choice before current in choices, wrapping around. A
+// value that isn't one of the choices moves to the first one below it.
+func Prev(choices []int, current int) int {
+	for i := len(choices) - 1; i >= 0; i-- {
+		if choices[i] < current {
+			return choices[i]
+		}
+	}
+	return choices[len(choices)-1]
 }
 
 // dir returns the folder settings are kept in: on macOS

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ func WithConfig(c config.Config, save func(config.Config) error) Option {
 		m.cfg = c
 		m.saveConfig = save
 		m.mouseOn = c.Mouse != nil && *c.Mouse
+		m.genRandom = newGenRandomForm(c.PasswordLen())
 		if c.Mouse == nil {
 			m.screen = screenMousePrompt
 		}
@@ -79,22 +81,44 @@ func (m Model) answerMousePrompt(on bool) (tea.Model, tea.Cmd) {
 func (m Model) setMouse(on bool) (Model, tea.Cmd) {
 	m.mouseOn = on
 	m.cfg.Mouse = &on
-	if m.saveConfig != nil {
-		if err := m.saveConfig(m.cfg); err != nil {
-			m.errMsg = "Couldn't save settings: " + err.Error()
-		}
-	}
+	m.saveSettings()
 	return m, nil
+}
+
+// saveSettings writes m.cfg to the settings file, showing an error if it
+// can't.
+func (m *Model) saveSettings() {
+	if m.saveConfig == nil {
+		return
+	}
+	if err := m.saveConfig(m.cfg); err != nil {
+		m.errMsg = "Couldn't save settings: " + err.Error()
+	}
 }
 
 // ----- Settings -----
 
+// Settings rows, in order.
+const (
+	settingMouse = iota
+	settingPasswordLength
+	settingClipboard
+	settingSort
+	settingBack
+)
+
 func (m Model) settingsOptions() []string {
-	mouse := "Mouse support: off"
+	mouse := "off"
 	if m.mouseOn {
-		mouse = "Mouse support: on"
+		mouse = "on"
 	}
-	return []string{mouse, "Back"}
+	return []string{
+		"Mouse support: " + mouse,
+		fmt.Sprintf("Generated password length: %d", m.cfg.PasswordLen()),
+		fmt.Sprintf("Clear copied passwords after: %ds", m.cfg.ClipboardSecs()),
+		"Sort items by: " + sortLabel(m.cfg.SortOrder()),
+		"Back",
+	}
 }
 
 func (m Model) viewSettings() string {
@@ -106,7 +130,7 @@ func (m Model) viewSettings() string {
 	if path, err := config.Path(); err == nil {
 		b.WriteString("\n" + DimStyle.Render("Saved in "+path) + "\n")
 	}
-	b.WriteString(HelpStyle.Render("↑/↓ select • enter change • esc home • ? help"))
+	b.WriteString(HelpStyle.Render("↑/↓ select • enter/→ next value • ← previous • esc home • ? help"))
 	return b.String()
 }
 
@@ -122,17 +146,50 @@ func (m Model) keySettings(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "esc", "q":
 		m.screen = screenHome
-	case "enter", "space":
-		if m.settingsCursor == 0 {
-			next, cmd := m.setMouse(!m.mouseOn)
-			if next.errMsg == "" {
-				next.flashStyle = SuccessStyle
-				next.flashMsg = "Saved"
-				return next, tea.Batch(cmd, flashClearCmd(2*time.Second))
-			}
-			return next, cmd
+	case "enter", "space", "right", "l":
+		if m.settingsCursor == settingBack {
+			m.screen = screenHome
+			return m, nil
 		}
-		m.screen = screenHome
+		return m.changeSetting(1)
+	case "left", "h":
+		if m.settingsCursor != settingBack {
+			return m.changeSetting(-1)
+		}
 	}
 	return m, nil
+}
+
+// changeSetting moves the selected setting to its next (dir 1) or previous
+// (dir -1) value and saves.
+func (m Model) changeSetting(dir int) (tea.Model, tea.Cmd) {
+	step := config.Next
+	if dir < 0 {
+		step = config.Prev
+	}
+	switch m.settingsCursor {
+	case settingMouse:
+		m.mouseOn = !m.mouseOn
+		on := m.mouseOn
+		m.cfg.Mouse = &on
+	case settingPasswordLength:
+		m.cfg.PasswordLength = step(config.PasswordLengths, m.cfg.PasswordLen())
+		m.genRandom = newGenRandomForm(m.cfg.PasswordLen())
+	case settingClipboard:
+		m.cfg.ClipboardSeconds = step(config.ClipboardChoices, m.cfg.ClipboardSecs())
+	case settingSort:
+		if m.cfg.SortOrder() == config.SortName {
+			m.cfg.Sort = config.SortRecent
+		} else {
+			m.cfg.Sort = config.SortName
+		}
+		m.applyItemFilter()
+	}
+	m.saveSettings()
+	if m.errMsg != "" {
+		return m, nil
+	}
+	m.flashStyle = SuccessStyle
+	m.flashMsg = "Saved"
+	return m, flashClearCmd(2 * time.Second)
 }

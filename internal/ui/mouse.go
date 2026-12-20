@@ -57,6 +57,11 @@ func (m *Model) listCursor() (cursor *int, start, end int, ok bool) {
 		return &m.genChooseCursor, 0, len(generateOptions), true
 	case screenLogoutConfirm:
 		return &m.logoutCursor, 0, len(logoutOptions), true
+	case screenNewItemChoose:
+		return &m.newItemCursor, 0, len(newItemOptions), true
+	case screenTrash:
+		s, e := m.visibleWindow(m.trashCursor, len(m.trashItems), 10)
+		return &m.trashCursor, s, e, true
 	}
 	return nil, 0, 0, false
 }

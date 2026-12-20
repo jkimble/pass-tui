@@ -59,3 +59,27 @@ func TestLoadBadFile(t *testing.T) {
 		t.Error("expected an error for a broken settings file")
 	}
 }
+
+func TestDefaultsAndFallbacks(t *testing.T) {
+	var c Config
+	if c.PasswordLen() != DefaultPasswordLength || c.ClipboardSecs() != DefaultClipboardSeconds || c.SortOrder() != SortName {
+		t.Errorf("zero config should give the defaults: %d %d %s", c.PasswordLen(), c.ClipboardSecs(), c.SortOrder())
+	}
+	c = Config{PasswordLength: 4, ClipboardSeconds: 100000, Sort: "sideways"}
+	if c.PasswordLen() != DefaultPasswordLength || c.ClipboardSecs() != DefaultClipboardSeconds || c.SortOrder() != SortName {
+		t.Error("bad values should fall back to the defaults")
+	}
+	c = Config{PasswordLength: 32, ClipboardSeconds: 60, Sort: SortRecent}
+	if c.PasswordLen() != 32 || c.ClipboardSecs() != 60 || c.SortOrder() != SortRecent {
+		t.Error("good values should be kept")
+	}
+}
+
+func TestNext(t *testing.T) {
+	if Next(PasswordLengths, 24) != 32 || Next(PasswordLengths, 64) != 16 || Next(PasswordLengths, 25) != 32 {
+		t.Error("Next should step through the choices and wrap")
+	}
+	if Prev(PasswordLengths, 24) != 20 || Prev(PasswordLengths, 16) != 64 || Prev(PasswordLengths, 25) != 24 {
+		t.Error("Prev should step back through the choices and wrap")
+	}
+}

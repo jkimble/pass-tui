@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"sort"
 	"strings"
 	"time"
@@ -38,6 +40,9 @@ const (
 	screenLogoutConfirm
 	screenMousePrompt
 	screenSettings
+	screenNewItemChoose
+	screenNoteCreate
+	screenTrash
 )
 
 // Model is the root tea.Model.
@@ -62,7 +67,12 @@ type Model struct {
 	showHelp       bool
 	previewID      string // item the details pane was last asked to load
 	previewErr     string
-	revealGen      int // bumped each time the password is shown or hidden
+	newItemCursor  int
+	noteForm       noteForm
+	trashItems     []pass.Item
+	trashCursor    int
+	trashRestored  bool // reload the item list when leaving the trash
+	revealGen      int  // bumped each time the password is shown or hidden
 	flashStyle     lipgloss.Style
 	errMsg         string
 
@@ -143,7 +153,7 @@ func NewModel() Model {
 		spinner:       sp,
 		itemFilter:    filter,
 		searchInput:   search,
-		genRandom:     newGenRandomForm(),
+		genRandom:     newGenRandomForm(config.DefaultPasswordLength),
 		genPassphrase: newGenPassphraseForm(),
 		flashStyle:    SuccessStyle,
 	}
@@ -371,6 +381,19 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case previewMsg:
 		return m.loadPreview(msg)
 
+	case trashLoadedMsg:
+		return m.onTrashLoaded(msg)
+
+	case itemRestoredMsg:
+		return m.onItemRestored(msg)
+
+	case urlOpenedMsg:
+		if msg.err != nil {
+			m.flashMsg = ""
+			m.errMsg = "Couldn't open the URL: " + msg.err.Error()
+		}
+		return m, nil
+
 	case totpTickMsg:
 		return m.handleTOTPTick(msg)
 
@@ -415,6 +438,8 @@ func (m Model) paste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 		m.refreshSearch()
 	case (m.screen == screenItemCreate || m.screen == screenItemEdit) && m.form.cursor < len(m.form.fields):
 		m.form.fields[m.form.cursor], cmd = m.form.fields[m.form.cursor].Update(msg)
+	case m.screen == screenNoteCreate:
+		return m.pasteIntoNote(msg)
 	}
 	return m, cmd
 }
@@ -471,6 +496,12 @@ func (m Model) render() string {
 		body = m.viewMousePrompt()
 	case screenSettings:
 		body = m.viewSettings()
+	case screenNewItemChoose:
+		body = m.viewNewItemChoose()
+	case screenNoteCreate:
+		body = m.viewNoteForm()
+	case screenTrash:
+		body = m.viewTrash()
 	default:
 		body = "Unknown screen"
 	}
@@ -546,6 +577,12 @@ func (m Model) breadcrumbs() string {
 		return Crumb("Home", "Logout")
 	case screenSettings:
 		return Crumb("Home", "Settings")
+	case screenNewItemChoose:
+		return Crumb("Home", "Vaults", m.currentVault.Name, "New")
+	case screenNoteCreate:
+		return Crumb("Home", "Vaults", m.currentVault.Name, "New Note")
+	case screenTrash:
+		return Crumb("Home", "Vaults", m.currentVault.Name, "Trash")
 	}
 	return ""
 }
@@ -611,6 +648,12 @@ func (m Model) routeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.keyMousePrompt(msg)
 	case screenSettings:
 		return m.keySettings(msg)
+	case screenNewItemChoose:
+		return m.keyNewItemChoose(msg)
+	case screenNoteCreate:
+		return m.keyNoteForm(msg)
+	case screenTrash:
+		return m.keyTrash(msg)
 	}
 	return m, nil
 }
@@ -796,9 +839,60 @@ func (m *Model) applyItemFilter() {
 			m.itemsFiltered = append(m.itemsFiltered, i)
 		}
 	}
+	sortItems(m.items, m.itemsFiltered, m.cfg.SortOrder())
 	if m.itemsCursor >= len(m.itemsFiltered) {
 		m.itemsCursor = 0
 	}
+}
+
+// sortItems orders idx, a list of positions in items, by name or by last use.
+// Ties, and items never used, fall back to name order.
+func sortItems(items []pass.Item, idx []int, order string) {
+	byName := func(a, b pass.Item) int {
+		return strings.Compare(strings.ToLower(a.Content.Title), strings.ToLower(b.Content.Title))
+	}
+	slices.SortStableFunc(idx, func(i, j int) int {
+		a, b := items[i], items[j]
+		if order == config.SortRecent {
+			ta, okA := parseTime(a.LastUseTime)
+			tb, okB := parseTime(b.LastUseTime)
+			switch {
+			case okA && okB && !ta.Equal(tb):
+				return tb.Compare(ta) // newest first
+			case okA && !okB:
+				return -1
+			case okB && !okA:
+				return 1
+			}
+		}
+		return byName(a, b)
+	})
+}
+
+// cycleSort switches the item list between name and last-used order, keeping
+// the same item selected, and saves the choice.
+func (m Model) cycleSort() (tea.Model, tea.Cmd) {
+	prev, hadPrev := m.selectedItemOnList()
+	if m.cfg.SortOrder() == config.SortName {
+		m.cfg.Sort = config.SortRecent
+	} else {
+		m.cfg.Sort = config.SortName
+	}
+	m.applyItemFilter()
+	if hadPrev {
+		m.selectItem(prev.ItemID)
+	}
+	m.saveSettings()
+	m.flashStyle = SuccessStyle
+	m.flashMsg = "Sorted by " + sortLabel(m.cfg.SortOrder())
+	return m, flashClearCmd(2 * time.Second)
+}
+
+func sortLabel(order string) string {
+	if order == config.SortRecent {
+		return "last used"
+	}
+	return "name"
 }
 
 func itemMatches(it pass.Item, q string) bool {
@@ -830,7 +924,7 @@ func (m Model) viewItemList() string {
 
 	if len(m.items) == 0 {
 		b.WriteString("\n" + WarnStyle.Render("⚠ This vault is empty.") + "\n")
-		b.WriteString(HelpStyle.Render("n new login • esc back"))
+		b.WriteString(HelpStyle.Render("n new • t trash • esc back"))
 		return b.String()
 	}
 
@@ -869,7 +963,7 @@ func (m Model) viewItemList() string {
 		b.WriteString(list.String())
 	}
 
-	help := "↑/↓ • enter open • / filter • c/u copy • n new • e edit • d delete • esc back • ? help"
+	help := "enter open • / filter • s sort • c/u copy • o url • n new • e edit • d delete • t trash • ? help"
 	b.WriteString(HelpStyle.Render(help))
 	return b.String()
 }
@@ -923,9 +1017,10 @@ func (m Model) keyItemList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.itemFilter.Focus()
 		return m, textinput.Blink
 	case "n":
-		m.form = newLoginForm(pass.Item{}, false)
-		m.screen = screenItemCreate
-		return m, m.form.Focus()
+		m.newItemCursor = 0
+		m.screen = screenNewItemChoose
+	case "t":
+		return m.openTrash()
 	case "e":
 		if it, ok := m.selectedItem(); ok {
 			return m.withDetails(it, viewEdit)
@@ -943,6 +1038,12 @@ func (m Model) keyItemList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if it, ok := m.selectedItem(); ok {
 			return m.withDetails(it, viewCopyUser)
 		}
+	case "o":
+		if it, ok := m.selectedItem(); ok {
+			return m.withDetails(it, viewOpenURL)
+		}
+	case "s":
+		return m.cycleSort()
 	case "enter":
 		if it, ok := m.selectedItem(); ok {
 			return m.withDetails(it, viewDetail)
@@ -1004,6 +1105,8 @@ func (m Model) afterView(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, copyToClipboardCmd("Username", v)
+	case viewOpenURL:
+		return m.openItemURL(it)
 	}
 	return m, nil
 }
@@ -1018,7 +1121,7 @@ func (m Model) viewItemDetail() string {
 	var b strings.Builder
 	b.WriteString(TitleStyle.Render(it.Content.Title) + "\n\n")
 	b.WriteString(itemFields(it, m.revealDetail, m.totpRow(), 0))
-	b.WriteString("\n" + HelpStyle.Render("r reveal • c/u copy • t/y TOTP • e edit • d delete • esc back • ? help"))
+	b.WriteString("\n" + HelpStyle.Render("r reveal • c/u copy • o url • t/y TOTP • e edit • d delete • esc back • ? help"))
 	return b.String()
 }
 
@@ -1098,6 +1201,10 @@ func (m Model) keyItemDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if l := it.Content.Content.Login; l != nil && l.TotpURI != "" {
 				return m.refreshTOTP(it)
 			}
+		}
+	case "o":
+		if it, ok := m.selectedItem(); ok {
+			return m.openItemURL(it)
 		}
 	case "y":
 		if it, ok := m.selectedItem(); ok && m.totpCode != "" {
@@ -1327,7 +1434,7 @@ func (m Model) keyGenerateChoose(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		switch generateOptions[m.genChooseCursor] {
 		case "Random Password":
-			m.genRandom = newGenRandomForm()
+			m.genRandom = newGenRandomForm(m.cfg.PasswordLen())
 			m.screen = screenGenerateRandom
 			return m, m.genRandom.Focus()
 		case "Passphrase":
@@ -1504,12 +1611,43 @@ func formatTime(s string) string {
 	if s == "" {
 		return "—"
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.Local().Format("Jan 2, 2006")
-		}
+	if t, ok := parseTime(s); ok {
+		return t.Local().Format("Jan 2, 2006")
 	}
 	return truncate(s, 20)
+}
+
+// parseTime reads a pass-cli timestamp. The exact format isn't documented,
+// so it accepts Unix timestamps (seconds or milliseconds) and the common
+// date layouts. Zero or negative timestamps mean "never".
+func parseTime(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		switch {
+		case n <= 0:
+			return time.Time{}, false
+		case n > 1e12: // milliseconds
+			return time.UnixMilli(n), true
+		default:
+			return time.Unix(n, 0), true
+		}
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano, time.RFC3339,
+		"2006-01-02T15:04:05.999999999", "2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999999 -0700 MST", "2006-01-02 15:04:05 -0700 MST",
+		"2006-01-02 15:04:05.999999999 MST", "2006-01-02 15:04:05 MST",
+		"2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05",
+		"2006-01-02",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			if t.Year() <= 1970 {
+				return time.Time{}, false
+			}
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // truncate shortens s to at most n terminal columns, ending in "…" if cut.

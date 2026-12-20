@@ -11,10 +11,6 @@ import (
 )
 
 const (
-	// clipboardClearAfter is how long a copied password or TOTP code stays
-	// on the clipboard before Pass TUI clears it.
-	clipboardClearAfter = 30 * time.Second
-
 	// revealHideAfter is how long a revealed password stays visible.
 	revealHideAfter = 15 * time.Second
 )
@@ -25,7 +21,7 @@ var (
 	clipboardRead  = clipboard.ReadAll
 )
 
-// clipboardClearMsg fires clipboardClearAfter a secret was copied.
+// clipboardClearMsg fires clipboardClearAfter() after a secret was copied.
 type clipboardClearMsg struct {
 	hash string
 }
@@ -42,22 +38,28 @@ func hashSecret(s string) string {
 }
 
 // copySecretCmd copies a password or TOTP code. Unlike copyToClipboardCmd,
-// the clipboard is cleared again after clipboardClearAfter.
+// the clipboard is cleared again after clipboardClearAfter().
 func copySecretCmd(label, value string) tea.Cmd {
 	return func() tea.Msg {
 		return clipboardCopiedMsg{label: label, err: clipboardWrite(value), secretHash: hashSecret(value)}
 	}
 }
 
+// clipboardClearAfter is how long a copied password or TOTP code stays on
+// the clipboard, from the settings (30 seconds by default).
+func (m Model) clipboardClearAfter() time.Duration {
+	return time.Duration(m.cfg.ClipboardSecs()) * time.Second
+}
+
 // onSecretCopied remembers what was copied and schedules clearing it.
 func (m Model) onSecretCopied(msg clipboardCopiedMsg) (Model, tea.Cmd) {
 	m.clipHash = msg.secretHash
 	m.flashStyle = SuccessStyle
-	m.flashMsg = fmt.Sprintf("%s copied, clears in %ds", msg.label, int(clipboardClearAfter.Seconds()))
+	m.flashMsg = fmt.Sprintf("%s copied, clears in %ds", msg.label, m.cfg.ClipboardSecs())
 	hash := msg.secretHash
 	return m, tea.Batch(
 		flashClearCmd(2*time.Second),
-		tea.Tick(clipboardClearAfter, func(time.Time) tea.Msg { return clipboardClearMsg{hash: hash} }),
+		tea.Tick(m.clipboardClearAfter(), func(time.Time) tea.Msg { return clipboardClearMsg{hash: hash} }),
 	)
 }
 
