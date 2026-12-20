@@ -45,6 +45,8 @@ type Model struct {
 	loadingMsg  string
 	spinner     spinner.Model
 	flashMsg    string
+	clipHash    string // hash of a copied secret waiting to be cleared
+	revealGen   int    // bumped each time the password is shown or hidden
 	flashStyle  lipgloss.Style
 	errMsg      string
 
@@ -155,11 +157,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.flashStyle = ErrorStyle
 			m.flashMsg = "Copy failed: " + msg.err.Error()
+		} else if msg.secretHash != "" {
+			return m.onSecretCopied(msg)
 		} else {
 			m.flashStyle = SuccessStyle
 			m.flashMsg = msg.label + " copied to clipboard"
 		}
 		return m, flashClearCmd(2 * time.Second)
+
+	case clipboardClearMsg:
+		return m.onClipboardClear(msg)
+
+	case revealHideMsg:
+		return m.onRevealHide(msg), nil
 
 	case loginCheckedMsg:
 		m.loggedIn = msg.loggedIn
@@ -453,6 +463,16 @@ func (m Model) breadcrumbs() string {
 // ----- Key routing -----
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	next, cmd := m.routeKey(msg)
+	// A revealed password is hidden again as soon as you leave its screen.
+	if nm, ok := next.(Model); ok && nm.screen != screenItemDetail {
+		nm.revealDetail = false
+		next = nm
+	}
+	return next, cmd
+}
+
+func (m Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Clear inline error on any key.
 	m.errMsg = ""
 
@@ -861,7 +881,7 @@ func (m Model) afterView(it pass.Item, then viewAction) (tea.Model, tea.Cmd) {
 			m.errMsg = "This item has no password"
 			return m, nil
 		}
-		return m, copyToClipboardCmd("Password", l.Password)
+		return m, copySecretCmd("Password", l.Password)
 	case viewCopyUser:
 		v := ""
 		if l != nil {
@@ -933,11 +953,11 @@ func (m Model) keyItemDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc", "q":
 		m.screen = screenItemList
 	case "r":
-		m.revealDetail = !m.revealDetail
+		return m.toggleReveal()
 	case "c":
 		if it, ok := m.selectedItem(); ok {
 			if l := it.Content.Content.Login; l != nil && l.Password != "" {
-				return m, copyToClipboardCmd("Password", l.Password)
+				return m, copySecretCmd("Password", l.Password)
 			}
 		}
 	case "u":
@@ -961,7 +981,7 @@ func (m Model) keyItemDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y":
 		if it, ok := m.selectedItem(); ok && m.totpCode != "" {
 			_ = it
-			return m, copyToClipboardCmd("TOTP code", m.totpCode)
+			return m, copySecretCmd("TOTP code", m.totpCode)
 		}
 	case "e":
 		if it, ok := m.selectedItem(); ok {
@@ -1229,7 +1249,7 @@ func (m Model) viewGenerateResult() string {
 func (m Model) keyGenerateResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "c", "y":
-		return m, copyToClipboardCmd("Password", m.genPassword)
+		return m, copySecretCmd("Password", m.genPassword)
 	case "r":
 		m.screen = screenGenerateChoose
 	case "esc", "q":

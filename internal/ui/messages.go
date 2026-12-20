@@ -78,8 +78,9 @@ type itemViewedMsg struct {
 }
 
 type clipboardCopiedMsg struct {
-	label string
-	err   error
+	label      string
+	err        error
+	secretHash string // set for passwords and TOTP codes, which get cleared
 }
 
 type flashClearMsg struct{}

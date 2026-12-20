@@ -5,7 +5,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/atotto/clipboard"
 	"github.com/jkimble/pass-tui/internal/pass"
 )
 
@@ -103,7 +102,7 @@ func itemTOTPCmd(it pass.Item) tea.Cmd {
 
 func copyToClipboardCmd(label, value string) tea.Cmd {
 	return func() tea.Msg {
-		return clipboardCopiedMsg{label: label, err: clipboard.WriteAll(value)}
+		return clipboardCopiedMsg{label: label, err: clipboardWrite(value)}
 	}
 }
 

@@ -77,7 +77,11 @@ func runTUI(opts ...ui.Option) error {
 	}
 	model := ui.NewModelWithOptions(opts...)
 	p := tea.NewProgram(model, tea.WithAltScreen())
-	_, err := p.Run()
+	final, err := p.Run()
+	// Don't leave a copied password on the clipboard after quitting early.
+	if m, ok := final.(ui.Model); ok {
+		m.ClearClipboardOnExit()
+	}
 	return err
 }
 
