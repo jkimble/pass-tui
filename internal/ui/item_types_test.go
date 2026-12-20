@@ -144,3 +144,46 @@ func TestOtherTypeDetails(t *testing.T) {
 		t.Error("a note has nothing secret to copy")
 	}
 }
+
+func TestCardFieldsFormatAsYouType(t *testing.T) {
+	m := openKind(t, 2)
+	m.itemForm.cursor = 2 // Number
+	m.itemForm.focus()
+	m = typeText(t, m, "4111 1111-1111abc1111222233334444")
+	if got := m.itemForm.value(2); got != "4111111111111111222" {
+		t.Errorf("number = %q, want digits only, at most 19", got)
+	}
+
+	m.itemForm.cursor = 3 // Expires
+	m.itemForm.focus()
+	m = typeText(t, m, "203")
+	if got := m.itemForm.value(3); got != "203" {
+		t.Errorf("expiry = %q", got)
+	}
+	m = typeText(t, m, "012999")
+	if got := m.itemForm.value(3); got != "2030-12" {
+		t.Errorf("expiry = %q, want 2030-12 with the hyphen added", got)
+	}
+	m, _ = press(t, m, "backspace", "backspace")
+	if got := m.itemForm.value(3); got != "2030" {
+		t.Errorf("after deleting the month: %q, want 2030", got)
+	}
+
+	m.itemForm.cursor = 4 // CVV
+	m.itemForm.focus()
+	next, _ := m.Update(tea.PasteMsg{Content: "12 345"})
+	m = next.(Model)
+	if got := m.itemForm.value(4); got != "1234" {
+		t.Errorf("pasted CVV = %q, want 1234", got)
+	}
+
+	// Too short to be a card number.
+	m.itemForm.inputs[0].SetValue("Fake card")
+	m.itemForm.inputs[2].SetValue("4111")
+	m.itemForm.inputs[3].SetValue("")
+	m.itemForm.cursor = len(m.itemForm.inputs)
+	m, cmd := press(t, m, "enter")
+	if cmd != nil || !strings.Contains(m.errMsg, "12 to 19 digits") {
+		t.Errorf("a 4-digit card number should be refused; err = %q", m.errMsg)
+	}
+}

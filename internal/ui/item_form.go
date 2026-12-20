@@ -18,11 +18,12 @@ import (
 
 type fieldSpec struct {
 	label   string
-	key     string   // template key, or the option name for SSH keys
-	secret  bool     // typed as dots
-	choices []string // picked with ←/→ instead of typed
-	hint    string   // placeholder
-	check   func(string) error
+	key     string              // template key, or the option name for SSH keys
+	secret  bool                // typed as dots
+	choices []string            // picked with ←/→ instead of typed
+	hint    string              // placeholder
+	check   func(string) error  // run on submit
+	format  func(string) string // run after every keystroke or paste
 }
 
 type itemKind struct {
@@ -41,16 +42,54 @@ func checkExpiry(s string) error {
 	return nil
 }
 
+// digits keeps only the digits of s, at most max of them.
+func digits(s string, max int) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' && b.Len() < max {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func digitsUpTo(max int) func(string) string {
+	return func(s string) string { return digits(s, max) }
+}
+
+// formatExpiry turns typed digits into YYYY-MM, adding the hyphen once the
+// month starts.
+func formatExpiry(s string) string {
+	d := digits(s, 6)
+	if len(d) > 4 {
+		return d[:4] + "-" + d[4:]
+	}
+	return d
+}
+
+// checkDigits checks an optional all-digit field's length on submit.
+func checkDigits(name string, min, max int) func(string) error {
+	return func(s string) error {
+		if s != "" && (len(s) < min || len(s) > max) {
+			if min == max {
+				return fmt.Errorf("%s must be %d digits", name, min)
+			}
+			return fmt.Errorf("%s must be %d to %d digits", name, min, max)
+		}
+		return nil
+	}
+}
+
 var (
 	creditCardKind = itemKind{
 		name:    "Credit card",
 		cliType: "credit-card",
 		fields: []fieldSpec{
 			{label: "Cardholder", key: "cardholder_name"},
-			{label: "Number", key: "number", secret: true},
-			{label: "Expires", key: "expiration_date", hint: "YYYY-MM", check: checkExpiry},
-			{label: "CVV", key: "cvv", secret: true},
-			{label: "PIN", key: "pin", secret: true},
+			{label: "Number", key: "number", secret: true, format: digitsUpTo(19), check: checkDigits("Card number", 12, 19)},
+			{label: "Expires", key: "expiration_date", hint: "YYYY-MM", format: formatExpiry, check: checkExpiry},
+			{label: "CVV", key: "cvv", secret: true, format: digitsUpTo(4), check: checkDigits("CVV", 3, 4)},
+			{label: "PIN", key: "pin", secret: true, format: digitsUpTo(12), check: checkDigits("PIN", 4, 12)},
 			{label: "Note", key: "note"},
 		},
 		// Empty fields stay null, as in the template.
@@ -256,8 +295,22 @@ func (m Model) keyItemForm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if f.cursor < len(f.inputs) {
 		f.inputs[f.cursor], cmd = f.inputs[f.cursor].Update(msg)
+		f.applyFormat()
 	}
 	return m, cmd
+}
+
+// applyFormat tidies the focused field, if its kind has a format.
+func (f *itemForm) applyFormat() {
+	s, ok := f.spec(f.cursor)
+	if !ok || s.format == nil {
+		return
+	}
+	in := &f.inputs[f.cursor]
+	if v := in.Value(); s.format(v) != v {
+		in.SetValue(s.format(v))
+		in.CursorEnd()
+	}
 }
 
 // pasteIntoItemForm handles a paste while the form is open.
@@ -266,6 +319,7 @@ func (m Model) pasteIntoItemForm(msg tea.PasteMsg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if f.cursor < len(f.inputs) && !f.isChoice(f.cursor) {
 		f.inputs[f.cursor], cmd = f.inputs[f.cursor].Update(msg)
+		f.applyFormat()
 	}
 	return m, cmd
 }
